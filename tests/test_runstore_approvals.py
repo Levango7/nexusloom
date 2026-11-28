@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from loom_core.approvals import (
     ApprovalLedgerUnavailable,
     ApprovalStore,
 )
-from loom_core.pipeline import PipelineOrchestrator
+from loom_core.pipeline import PipelineOrchestrator, TaskStatus
 from loom_core.run_store import RunStore
 from loom_core.scheduler import Scheduler
 
@@ -498,3 +499,167 @@ class TestCloseRetiresPendingApprovals:
         assert types.count("approval.decided") == 1
         assert types.count("approval.consumed") == 1
         assert store.open_approvals(task.id) == []
+
+
+def _start_blocked_plan(orch, tmp_path, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_execute(task, plan, input_file):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("测试未释放后台计划")
+        task.status = TaskStatus.DONE
+
+    monkeypatch.setattr(orch, "_execute_plan", blocked_execute)
+    monkeypatch.setattr(orch, "_finalize_plan_task", lambda task, plan: None)
+    plan = Scheduler(agents_dir=str(PROJECT / "agents"),
+                     pipeline_dir=str(tmp_path / "pipe")
+                     ).parse_file(str(_write_gate_yaml(tmp_path)), verify_lock=False)
+    inp = tmp_path / "in.md"
+    inp.write_text("# shutdown\n", encoding="utf-8")
+    task = orch.run_plan(plan, input_file=str(inp), task_id="shutdown_race",
+                         wait=False)
+    assert entered.wait(5), "后台计划未进入可控阻塞点"
+    return task, release
+
+
+def _registered_plan_workers(orch):
+    return list(orch._plan_threads)
+
+
+class TestShutdownLifecycle:
+    def test_shutdown_waits_for_background_plan_before_closing_bus(
+            self, tmp_path, monkeypatch):
+        orch = _orch(tmp_path)
+        task, release = _start_blocked_plan(orch, tmp_path, monkeypatch)
+        worker = _registered_plan_workers(orch)[0]
+        join_entered = threading.Event()
+        real_join = worker.join
+
+        def observed_join(timeout=None):
+            join_entered.set()
+            return real_join(timeout)
+
+        monkeypatch.setattr(worker, "join", observed_join)
+        done = threading.Event()
+        errors: list[BaseException] = []
+
+        def close():
+            try:
+                orch.shutdown()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                done.set()
+
+        closer = threading.Thread(target=close, daemon=True)
+        closer.start()
+        try:
+            assert join_entered.wait(5), "shutdown 未进入后台线程 join"
+            assert not done.is_set(), "后台计划仍阻塞时 shutdown 提前返回了"
+            assert orch.bus.health()["running"] is True, "后台计划退出前总线被关闭"
+        finally:
+            release.set()
+            closer.join(5)
+
+        assert done.is_set(), "释放后台计划后 shutdown 未完成"
+        assert errors == []
+        assert orch.bus.health()["running"] is False
+        assert task.status == TaskStatus.DONE
+        assert _registered_plan_workers(orch) == []
+
+    def test_background_registry_keeps_reused_task_id_workers(
+            self, tmp_path, monkeypatch):
+        orch = _orch(tmp_path)
+        task1, release1 = _start_blocked_plan(orch, tmp_path, monkeypatch)
+        first_workers = set(_registered_plan_workers(orch))
+        task2, release2 = _start_blocked_plan(orch, tmp_path, monkeypatch)
+        second_workers = set(_registered_plan_workers(orch))
+        workers = list(first_workers | second_workers)
+        try:
+            assert task1.id == task2.id == "shutdown_race"
+            assert len(second_workers) == 2, "同名任务覆盖了仍在运行的后台线程登记"
+        finally:
+            release1.set()
+            release2.set()
+            for worker in workers:
+                worker.join(5)
+            orch.shutdown()
+            assert _registered_plan_workers(orch) == []
+
+    def test_shutdown_timeout_is_loud_and_keeps_resources_open(
+            self, tmp_path, monkeypatch):
+        orch = _orch(tmp_path)
+        task, release = _start_blocked_plan(orch, tmp_path, monkeypatch)
+        try:
+            with monkeypatch.context() as patcher:
+                patcher.setattr("loom_core.pipeline._SHUTDOWN_TIMEOUT_SECONDS",
+                                0.05, raising=False)
+                with pytest.raises(RuntimeError, match="shutdown timed out"):
+                    orch.shutdown()
+            assert orch.bus.health()["running"] is True, "超时后仍提前关闭总线"
+        finally:
+            release.set()
+
+        deadline = time.time() + 5
+        while task.status != TaskStatus.DONE and time.time() < deadline:
+            time.sleep(0.01)
+        assert task.status == TaskStatus.DONE, "释放后后台计划未完成"
+        orch.shutdown()
+        assert orch.bus.health()["running"] is False
+        assert _registered_plan_workers(orch) == []
+
+    def test_finalize_failure_still_unregisters_background_worker(
+            self, tmp_path, monkeypatch):
+        orch = _orch(tmp_path)
+        task, release = _start_blocked_plan(orch, tmp_path, monkeypatch)
+        worker = _registered_plan_workers(orch)[0]
+
+        def broken_finalize(task, plan):
+            raise RuntimeError("finalize boom")
+
+        monkeypatch.setattr(orch, "_finalize_plan_task", broken_finalize)
+        thread_errors: list[BaseException] = []
+        monkeypatch.setattr(threading, "excepthook",
+                            lambda args: thread_errors.append(args.exc_value))
+        try:
+            release.set()
+            worker.join(5)
+
+            assert len(thread_errors) == 1
+            assert str(thread_errors[0]) == "finalize boom"
+            assert not worker.is_alive(), "finalize 抛错后后台线程仍未退出"
+            assert task.status == TaskStatus.DONE
+            assert _registered_plan_workers(orch) == [], \
+                "finalize 抛错后线程登记泄漏，shutdown 会 join 已死线程"
+        finally:
+            release.set()
+            worker.join(5)
+            orch.shutdown()
+
+    def test_thread_start_failure_unregisters_worker_and_allows_shutdown(
+            self, tmp_path, monkeypatch):
+        orch = _orch(tmp_path)
+        plan = Scheduler(agents_dir=str(PROJECT / "agents"),
+                         pipeline_dir=str(tmp_path / "pipe")
+                         ).parse_file(str(_write_gate_yaml(tmp_path)), verify_lock=False)
+        inp = tmp_path / "in.md"
+        inp.write_text("# shutdown\n", encoding="utf-8")
+
+        def fail_start(worker):
+            raise RuntimeError("thread start boom")
+
+        monkeypatch.setattr(threading.Thread, "start", fail_start)
+        try:
+            with pytest.raises(RuntimeError, match="thread start boom"):
+                orch.run_plan(plan, input_file=str(inp), task_id="shutdown_race",
+                              wait=False)
+            assert _registered_plan_workers(orch) == [], \
+                "线程启动失败后登记泄漏，shutdown 无法重试"
+        finally:
+            for worker in _registered_plan_workers(orch):
+                if worker.ident is None:
+                    with orch._lock:
+                        orch._plan_threads.discard(worker)
+            orch.shutdown()

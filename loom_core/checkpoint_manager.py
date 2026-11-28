@@ -186,8 +186,10 @@ class CheckpointManager:
         """清理过期的 checkpoint 和报告文件"""
         cutoff = time.time() - max_age_days * 86400
         for f in self.checkpoint_dir.iterdir():
-            if f.is_file() and f.stat().st_mtime < cutoff:
-                try:
+            try:
+                if f.is_file() and f.stat().st_mtime < cutoff:
                     f.unlink()
-                except OSError as e:
-                    self._log("warning", "清理过期 checkpoint 失败", file=str(f), error=str(e))
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                self._log("warning", "清理过期 checkpoint 失败", file=str(f), error=str(e))
