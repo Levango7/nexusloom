@@ -32,6 +32,10 @@ for art in client.artifacts(resp["task_id"]):
 client.run_workflow("tldr", {"max_sentences": 2}, wait=True)
 ```
 
+异步面：`AsyncLoomClient` 与同步面方法逐一镜像（`asyncio.to_thread` 包装，不开第二条
+实现路径）；`await client.generate(...)` 同形，产物下载 `await client.download(run_id)` 返回
+attachment 字节流（`bytes`）。
+
 ## 认证
 
 三种形态，`token` 优先于 `api_key`：
@@ -68,6 +72,7 @@ client.run_workflow("tldr", {"max_sentences": 2}, wait=True)
 | `approvals` | GET | `/api/approvals` | 待批收件箱（跨运行、跨重启；非 admin 只看自己的） |
 | `deliveries` | GET | `/api/deliveries` | 最近交付（`limit` 默认 50、上限 200，按 `finished_at` 降序） |
 | `delivery` | GET | `/api/deliveries/{run_id}` | 单次交付的整条结构化载荷（逐节点历史 + 健康位 + 锁指纹 + 逐产物摘要） |
+| `download` | GET | `/api/deliveries/{run_id}/download` | 产物文件本体（attachment 字节流；越权与不存在同返 404） |
 | `locks` | GET | `/api/locks` | 锁漂移巡检：**当前**流水线 YAML 与**当前**锁文件对不对得上 |
 
 ## 错误模型
@@ -93,16 +98,16 @@ client.run_workflow("tldr", {"max_sentences": 2}, wait=True)
 - **`locks()` 回答的是「现在」**：当前 YAML vs 当前锁文件。某次运行**当时**用的锁指纹可以从
   `delivery(run_id)` 的 `topology_hash` / `config_hashes` 与逐节点 `artifacts` 里读（v3.15.0 起
   落库）——两者不要混。
-- **产物内容不在 SDK 里下载**：`artifacts()` 给清单（路径/字节数/摘要），取文件本身请按
-  `path` 读服务端文件系统或用运维侧通道；SDK 目前没有产物下载方法（见下）。
+- **产物下载分两层**：`artifacts()` 给节点级清单（路径/字节数/摘要），节点文件本身仍按
+  `path` 读服务端文件系统或用运维侧通道；交付物本体用 `download(run_id)` 取 attachment
+  字节流（服务端账本兜底，越权与不存在同 404；默认 64 MiB 上限，超限抛 `LoomError`）。
 
 ## 还没做（明确写清，避免当成"应该有"）
 
-- **异步客户端**：没有 `AsyncLoomClient`。异步调用方请自己在线程池里包一层。
-- **自动重试 / 退避**：没有。提交类请求（POST）重放可能产生第二次运行，SDK 不在传输层替
-  调用方做这个决定。
 - **分页遍历 / 流式**：没有，见上面 `deliveries(limit)` 与 `/stream`（SSE 目前只有 HTTP 面）。
-- **产物下载端点**：没有（要先定"路径越界"的口径）。
+- 重试语义：`retries` / `backoff`（默认 0）只作用于 GET 幂等面（连接失败与 5xx，指数退避
+  封顶 8s）；POST 永不自动重试——提交类重放会产生第二次运行，这个决定留给调用方。
+  跨源重定向会剥离 `Authorization`（同源跳转保留）。
 
 ## 与其它入口的关系
 

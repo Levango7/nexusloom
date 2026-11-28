@@ -113,6 +113,15 @@ Modulo 等已有 MCP 工具面的系统无需改成函数 SDK：
 
 MCP 同样提供 9 个工具：generate_document、run_workflow、get_task、list_tasks、list_pipelines、get_pipeline_info、approve_task、reject_task、resume_task。查询工具带 `readOnlyHint=true`，写/控制工具仍由宿主执行危险确认。
 
+## 8. 平台与密钥纪律
+
+- **Windows 管道 utf-8**：`run_mcp_server` 入口已把 stdin/stdout/stderr 重配 utf-8
+  （Windows 管道默认 cp936 会坏 MCP 帧；判据 `tests/test_mcp_stdio_utf8.py`）。
+  宿主侧读取该子进程输出也必须按 utf-8 解码。
+- **密钥**：`.env` 永不进包（wheel include 口径不含）；密钥只经环境变量或密钥服务注入。
+- **环境变量双读**：`LOOM_*` 优先、`DOC_PIPELINE_*` 回退（MAOP 类部署兼容；
+  判据 `tests/test_env_prefix.py`）。
+
 ## 边界
 
 本 SDK 解决**统一调用契约**。运行时的按需下载、安装与自动启动属于 β1「可选组件、按需下载运行时包」阶段，不在本文承诺范围内。

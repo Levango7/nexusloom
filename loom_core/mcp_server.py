@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import re
 import sys
@@ -676,6 +677,13 @@ class MCPServer:
 
 def run_mcp_server(orch=None):
     """启动 MCP server（stdio 模式）"""
+    # 封装纪律（2026-11-28 批）：Windows 管道默认 cp936 会坏 MCP 帧——宿主按
+    # utf-8 解码字节流，子进程必须先把自己的三流重配成 utf-8。只收窄到真
+    # TextIOWrapper（假流 / 已关闭流不误伤），失败静默不阻断启动。
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if isinstance(_stream, io.TextIOWrapper) and getattr(_stream, "encoding", "").lower().replace("-", "") != "utf8":
+            with contextlib.suppress(OSError, ValueError):
+                _stream.reconfigure(encoding="utf-8")
     if orch is None:
         from . import PipelineOrchestrator
         orch = PipelineOrchestrator(

@@ -121,6 +121,7 @@ class TestRouteWiring:
             "approvals": lambda c: c.approvals(),
             "deliveries": lambda c: c.deliveries(),
             "delivery": lambda c: c.delivery(RUN_ID),
+            "download": lambda c: c.download(RUN_ID),
             "locks": lambda c: c.locks(),
         }
         assert set(calls) == set(routes()), (
