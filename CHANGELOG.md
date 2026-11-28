@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed（2026-11-28，shutdown/checkpoint 竞态）
+
+- `run_plan(wait=False)` 按线程身份登记后台计划，`shutdown()` 在统一 5 秒截止内有界等待；
+  超时在关闭 bus/queue/registry 前抛 `RuntimeError`，调用方释放任务后可重试。同名 task ID
+  的并发/重跑不再覆盖仍在运行的线程登记；finalize 异常与线程启动失败都会清回登记。
+- checkpoint 过期清理把 `is_file/stat/unlink` 放入同一异常边界：文件并发消失时静默跳过，
+  其他 OSError 仍记 warning。
+- 6 条确定性回归覆盖等待顺序、超时资源保持、同名 ID 登记、finalize 异常清账、启动失败回滚
+  与并发消失；本批不改 `run_plan_async`、shutdown 期间新启动任务或并发调用 shutdown 的既有语义。
+
 ### Added（2026-11-26，A5 运行间差异视图）
 
 - **`GET /api/deliveries/<run_id>` 新增 `previous_run_id` + `run_diff`**：
