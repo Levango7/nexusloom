@@ -363,18 +363,25 @@ class TestSerperEngine:
 
 
 class TestFirecrawlExt:
+    @pytest.fixture(autouse=True)
+    def _no_dns(self, monkeypatch):
+        def fail_dns(hostname):
+            raise AssertionError(f"unexpected DNS lookup: {hostname}")
+
+        monkeypatch.setattr("artesian.url_guard._resolve_hostname", fail_dns)
+
     def test_scrape_empty_content(self):
         fc = FirecrawlExtractor(api_key="k")
         body = json.dumps({"data": {"markdown": "", "metadata": {"title": "T"}}}).encode()
         with patch("artesian.search_engines._guarded_urlopen", return_value=_fake_urlopen(body)):
-            out = fc.scrape("https://x.com")
+            out = fc.scrape("https://8.8.8.8/")
         assert out["success"] is False
         assert out["error"] == "empty content"
 
     def test_scrape_exception(self):
         fc = FirecrawlExtractor(api_key="k")
         with patch("artesian.search_engines._guarded_urlopen", side_effect=OSError("api down")):
-            out = fc.scrape("https://x.com")
+            out = fc.scrape("https://8.8.8.8/")
         assert out["success"] is False and "api down" in out["error"]
 
 
