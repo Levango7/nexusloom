@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-29，能力契约 DocumentSpec v1）
+
+- **能力面窄契约**：`loom_core/capability.py` 新增 `DocumentSpec` 字段定义与
+  `parse_spec`/`spec_hash`——闭集类型、严格未知字段拒绝、点点字段路径错误
+  （形状与 `input_schema` 同源 `{field, reason}`）。只做规格校验与指纹，
+  不提交、不落盘；提交入口与 `DocumentResult` 投影在后续批次接。
+- **边界决策**：`type` 闭集；`file` 源限 `allowed_source_roots` containment
+  （未配置 fail-closed，`..` 与绝对路径拒绝）；`constraints` 不满足 =
+  `done` + `verdict`（仅预算/截止超限才 failed）；`review` 缺省 `auto`，
+  运维可用 `LOOM_CAPABILITY_REVIEW_FLOOR=human` 抬升（策略不改变 `spec_hash`）。
+- `spec_hash` = 规范化 JSON（键排序、去 `None`、紧凑分隔符、UTF-8）的 sha256，
+  不填默认值：显式写 `review: auto` 与省略 hash 不同，同一写法恒定。
+- 文档 `docs/capability-spec.md`：字段表 / 校验规则 / 两条语义铁律 /
+  DocumentResult 对偶 / 版本与弃用纪律 / 与 MAOP 四件契约的接缝。
+- 判据 `tests/test_capability_spec.py` 52 条全绿（含 fail-closed formats、
+  file containment、错误聚合形状）；mypy 93 源文件、ruff 全绿。
+
 ### Fixed（2026-11-28，shutdown/checkpoint 竞态）
 
 - `run_plan(wait=False)` 按线程身份登记后台计划，`shutdown()` 在统一 5 秒截止内有界等待；
