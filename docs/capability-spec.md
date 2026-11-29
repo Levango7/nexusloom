@@ -80,6 +80,20 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `generation_record.uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
 | `errors` | failed 时 `[{reason_code, message, recoverable}]`；`reason_code` 为闭集 |
 
+投影规则（`loom_core/capability_result.py`，2026-11-29 第二刀）：
+
+- **状态映射**：`done`→`done`；`failed`/`cancelled`→`failed`（`reason_code`
+  分别为 `engine_failure` / `cancelled`，后者 `recoverable=false`）；
+  `paused`+审批等待→`approval_required`；其余未终态拒绝投影。
+- **verdict**：`done` 时按 checks 裁决（`must_avoid` 命中、`length` 超上限、
+  `deadline` 超限为 fail；`length` 低于下限、`must_cover` 缺项为 warn）；
+  `approval_required` → `pass_with_warnings`（约束未裁决）；`failed` → `fail`。
+- **artifacts** 只投影落盘交付物（`kind=deliverable`，缺则按 `output_path` 补）；
+  节点级 artifact 属运行时内部，不进能力结果。
+- **sources_used 在 v1 恒空**：引擎未按源归因，不猜；知晓归因的编排层可通过
+  `project_result(sources_used=...)` 注入。
+- **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
+
 ## 4. v1 已拍板的四个点（2026-11-29）
 
 1. **`type` 用闭集**：可路由、可校验；扩展走 `schema_version` 升级，不加自由字符串。
