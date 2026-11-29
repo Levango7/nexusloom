@@ -286,7 +286,7 @@ class MCPServer:
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 })
             elif method == "tools/list":
-                return self._ok(req_id, {"tools": TOOLS})
+                return self._ok(req_id, {"tools": _tools_for_profile()})
             elif method == "tools/call":
                 return self._handle_tool_call(req_id, params)
             elif method == "ping":
@@ -300,6 +300,8 @@ class MCPServer:
     def _handle_tool_call(self, req_id: Any, params: dict) -> dict:
         name = params.get("name", "")
         args = params.get("arguments", {})
+        if name not in {tool.get("name") for tool in _tools_for_profile()}:
+            return self._error(req_id, -32602, f"Unknown tool: {name}")
 
         if name == "generate_document":
             return self._tool_generate_document(req_id, args)
@@ -673,6 +675,26 @@ class MCPServer:
         response = self._error(req_id, code, message)
         sys.stdout.write(_fast_dumps(response) + "\n")
         sys.stdout.flush()
+
+
+#: MCP 工具面 profile：full=全部（缺省，现状不变）；ability=能力面 2 工具；
+#: ops=其余 7 个。非法值回落 full，不炸。
+PROFILE_ENV = "LOOM_MCP_PROFILE"
+ABILITY_TOOLS = frozenset({"generate_document", "get_task"})
+
+
+def _profile() -> str:
+    raw = (os.environ.get(PROFILE_ENV) or "full").strip().lower()
+    return raw if raw in ("full", "ability", "ops") else "full"
+
+
+def _tools_for_profile() -> list[dict[str, Any]]:
+    profile = _profile()
+    if profile == "full":
+        return list(TOOLS)
+    if profile == "ability":
+        return [tool for tool in TOOLS if tool.get("name") in ABILITY_TOOLS]
+    return [tool for tool in TOOLS if tool.get("name") not in ABILITY_TOOLS]
 
 
 def run_mcp_server(orch=None):
