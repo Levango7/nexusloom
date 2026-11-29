@@ -30,7 +30,9 @@ def _readme_counts() -> tuple[int, int] | None:
     容差改成「README 自报的 skipped + 平台差」，两个数同源就不会各说各话。
     """
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    m = re.search(r"\*\*(\d+)\s*个测试本机全绿\*\*（`\1 passed", text)
+    # 口径表述允许演进（2026-11-28 起为「个测试口径（collected−skipped）」），
+    # 数字仍必须与同句 `N passed` 成对且取自 README——不放宽「有没有写数」这件事。
+    m = re.search(r"\*\*(\d+)\s*个测试[^*\n]*\*\*（`\1 passed", text)
     if not m:
         return None
     passed = int(m.group(1))

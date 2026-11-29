@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-29，能力契约 DocumentSpec v1）
+
+- **能力面窄契约**：`loom_core/capability.py` 新增 `DocumentSpec` 字段定义与
+  `parse_spec`/`spec_hash`——闭集类型、严格未知字段拒绝、点点字段路径错误
+  （形状与 `input_schema` 同源 `{field, reason}`）。只做规格校验与指纹，
+  不提交、不落盘；提交入口与 `DocumentResult` 投影在后续批次接。
+- **边界决策**：`type` 闭集；`file` 源限 `allowed_source_roots` containment
+  （未配置 fail-closed，`..` 与绝对路径拒绝）；`constraints` 不满足 =
+  `done` + `verdict`（仅预算/截止超限才 failed）；`review` 缺省 `auto`，
+  运维可用 `LOOM_CAPABILITY_REVIEW_FLOOR=human` 抬升（策略不改变 `spec_hash`）。
+- `spec_hash` = 规范化 JSON（键排序、去 `None`、紧凑分隔符、UTF-8）的 sha256，
+  不填默认值：显式写 `review: auto` 与省略 hash 不同，同一写法恒定。
+- 文档 `docs/capability-spec.md`：字段表 / 校验规则 / 两条语义铁律 /
+  DocumentResult 对偶 / 版本与弃用纪律 / 与 MAOP 四件契约的接缝。
+- 判据 `tests/test_capability_spec.py` 52 条全绿（含 fail-closed formats、
+  file containment、错误聚合形状）；mypy 93 源文件、ruff 全绿。
+
 ### Fixed（2026-11-28，shutdown/checkpoint 竞态）
 
 - `run_plan(wait=False)` 按线程身份登记后台计划，`shutdown()` 在统一 5 秒截止内有界等待；
@@ -29,6 +46,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   查询。判据 `tests/test_a5_run_diff.py` 4 条真 HTTP。
 - 边界：只报告指纹变没变、哪些节点变了，原因仍靠 `loom plan --diff`
   （当前文件 vs 锁）那半边回答。
+### Added（2026-11-28，封装第三刀：重定向凭证剥离 + GET 幂等重试）
+
+- **跨源重定向剥离 Authorization**：`_NoCrossOriginAuthRedirect` handler + 客户端级
+  `build_opener`；同源跳转保留凭证、跨源去掉（security 审查 Minor #2 收口）。
+  判据 `tests/test_client_redirect.py` 2 条（同源保留 / 跨源剥离）。
+- **GET 幂等重试**：`LoomClient(..., retries=0, backoff=0.5)` 仅对 GET 的连接失败与 5xx
+  重试，指数退避封顶 8s；POST 永不重试（提交类重放=第二次运行，决定留给调用方）。
+  判据 `tests/test_client_retry.py` 4 条（GET 重试到成功 / POST 不重试 / 默认关 / 4xx 不重试）。
+
+### Added（2026-11-28，封装第二刀：SDK 产物下载 + 异步面）
+
+- **`LoomClient.download(run_id)`**：`GET /api/deliveries/{run_id}/download` 字节通道
+  （`_request(binary=True)` 复用既有请求点，不新增请求入口）；越界口径服务端已钉死
+  （账本 output_path、越权=不存在=404、文件名 RFC 5987 消毒）。
+- **`AsyncLoomClient`**：`asyncio.to_thread` 镜像同步面全部方法（含 generate/wait/download），
+  不开第二条实现路径；错误模型与语义边界全部复用同步面。
+- 同源登记：`_ROUTES` 增 `download`；`docs/sdk.md` 方法表与异步使用段同步；
+  README 测试计数按 collected−skipped 口径推为 4012。
+- 判据 `tests/test_client_download.py` 8 条：帧形状 / 路由同源 / 404 错误模型 /
+  异步 download 往返 / 异步 generate 往返 / 异步错误透传 / max_bytes 超限抛错 / run_id 编码。
+- security 独立审查（Risk Low，Critical/Important 无）：按 Minor 修 `download` 的 `max_bytes`
+  上限（默认 64 MiB，超限抛 `LoomError`，不无限读内存）、`run_id` 先 `quote`、
+  `docs/sdk.md` 语义边界与 README 计数口径两处自相矛盾修正；重定向携带 Authorization
+  为既有 `_request` 全族问题（非本批引入，待立项）。
+
+### Added（2026-11-28，封装第一刀：Windows stdio utf-8 纪律）
+
+- **`run_mcp_server` 入口三流重配 utf-8**：Windows 管道默认 cp936 会坏 MCP
+  帧（宿主按 utf-8 解、子进程按 cp936 编码）；入口首行收窄到真
+  `TextIOWrapper` 重配 stdin/stdout/stderr，失败静默不阻断启动。
+  判据 `tests/test_mcp_stdio_utf8.py` 两条：假流单测 + `PYTHONIOENCODING=cp936`
+  真子进程 initialize/tools/list 中文回帧往返。
 
 ### Added（2026-11-26，A4 安装证据债补齐）
 

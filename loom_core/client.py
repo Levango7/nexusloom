@@ -20,21 +20,43 @@ spec 与实现只改一边会红，这是"同源"承诺的机器判据而不是�
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from urllib.parse import urlencode
+from typing import Any, cast
+from urllib.parse import quote, urlencode
 
 __all__ = [
-    "LoomClient", "LoomError", "LoomTimeoutError", "LoomTaskError", "LoomApprovalRequired",
+    "LoomClient", "AsyncLoomClient", "LoomError", "LoomTimeoutError", "LoomTaskError", "LoomApprovalRequired",
 ]
 
 #: `wait()` 认的终态三件套。`paused` 不在其中——它等人审批，不是运行结束；
 #: 把它算成终态会让"等审批的任务"在 wait 里静默提前返回。
 TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled"})
+
+
+class _NoCrossOriginAuthRedirect(urllib.request.HTTPRedirectHandler):
+    """跨源重定向剥离 Authorization（同源保留）。
+
+    urllib 默认把请求头原样带到重定向目标——服务端一处开放 30x 就能把 Bearer
+    发到别的主机。只在 scheme/host/port 三者全同（同源）时继续带凭证，否则
+    跟随重定向但去掉 Authorization；正常同源跳转（如尾斜杠补全）不受影响。
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        old = urllib.parse.urlsplit(req.full_url)
+        nw = urllib.parse.urlsplit(newurl)
+        if (old.scheme, old.hostname, old.port) != (nw.scheme, nw.hostname, nw.port):
+            new.remove_header("Authorization")
+        return new
 
 
 class LoomError(RuntimeError):
@@ -81,6 +103,7 @@ _ROUTES: dict[str, tuple[str, str]] = {
     "approvals": ("GET", "/api/approvals"),
     "deliveries": ("GET", "/api/deliveries"),
     "delivery": ("GET", "/api/deliveries/{run_id}"),
+    "download": ("GET", "/api/deliveries/{run_id}/download"),
     "locks": ("GET", "/api/locks"),
 }
 
@@ -101,27 +124,34 @@ class LoomClient:
 
     def __init__(self, base_url: str = "http://127.0.0.1:8910",
                  api_key: str = "", token: str | None = None,
-                 timeout: float = 30.0):
+                 timeout: float = 30.0, retries: int = 0,
+                 backoff: float = 0.5):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._retries = max(0, int(retries))
+        self._backoff = max(0.0, float(backoff))
         headers = {"Accept": "application/json"}
         bearer = token or api_key
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
         self._headers = headers
+        self._opener = urllib.request.build_opener(_NoCrossOriginAuthRedirect())
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None,
-                 timeout: float = 30.0) -> LoomClient:
+                 timeout: float = 30.0, retries: int = 0,
+                 backoff: float = 0.5) -> LoomClient:
         """从统一运行时配置创建客户端；`env` 仅用于测试/嵌入方显式传入。"""
         source = os.environ if env is None else env
         base_url = source.get("LOOM_RUNTIME_URL") or "http://127.0.0.1:8910"
         token = source.get("LOOM_RUNTIME_API_KEY") or source.get("ADMIN_API_KEY") or None
-        return cls(base_url=base_url, token=token, timeout=timeout)
+        return cls(base_url=base_url, token=token, timeout=timeout,
+                   retries=retries, backoff=backoff)
 
     # ── 传输层 ──────────────────────────────────────────────────────
 
-    def _request(self, method: str, path: str, *, body=None, params=None) -> dict:
+    def _request(self, method: str, path: str, *, body=None, params=None,
+                 binary: bool = False, max_bytes: int | None = None) -> Any:
         url = self.base_url + path
         if params:
             clean = {k: v for k, v in params.items() if v is not None}
@@ -131,30 +161,53 @@ class LoomClient:
         headers = dict(self._headers)
         if data is not None:
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
-                if not raw:
-                    return {}
-                try:
-                    parsed: dict = json.loads(raw.decode("utf-8"))
-                    return parsed
-                except ValueError:
-                    return {"raw": raw.decode("utf-8", errors="replace")}
-        except urllib.error.HTTPError as e:
-            raw = e.read()
+        # 重试语义：只对 GET（幂等只读面）重试连接失败与 5xx；POST 永不重试——
+        # 提交类重放会产生第二次运行，SDK 不在传输层替调用方做这个决定。
+        attempt = 0
+        while True:
+            req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                payload = json.loads(raw.decode("utf-8"))
-            except ValueError:
-                payload = {"raw": raw.decode("utf-8", errors="replace")}
-            raise LoomError(e.code, payload) from None
+                with self._opener.open(req, timeout=self.timeout) as resp:
+                    if binary:
+                        limit = max_bytes
+                        buf: list[bytes] = []
+                        total = 0
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if limit is not None and total > limit:
+                                raise LoomError(0, {"error": "response exceeds max_bytes", "max_bytes": limit})
+                            buf.append(chunk)
+                        return b"".join(buf)
+                    raw = resp.read()
+                    if not raw:
+                        return {}
+                    try:
+                        parsed: dict = json.loads(raw.decode("utf-8"))
+                        return parsed
+                    except ValueError:
+                        return {"raw": raw.decode("utf-8", errors="replace")}
+            except urllib.error.HTTPError as e:
+                raw = e.read()
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    payload = {"raw": raw.decode("utf-8", errors="replace")}
+                if not (method == "GET" and e.code >= 500 and attempt < self._retries):
+                    raise LoomError(e.code, payload) from None
+            except urllib.error.URLError:
+                if not (method == "GET" and attempt < self._retries):
+                    raise
+            attempt += 1
+            time.sleep(min(self._backoff * (2 ** (attempt - 1)), 8.0))
 
     def _get(self, path: str, params=None) -> dict:
-        return self._request("GET", path, params=params)
+        return cast(dict, self._request("GET", path, params=params))
 
     def _post(self, path: str, body=None) -> dict:
-        return self._request("POST", path, body=body if body is not None else {})
+        return cast(dict, self._request("POST", path, body=body if body is not None else {}))
 
     # ── 健康 ────────────────────────────────────────────────────────
 
@@ -313,6 +366,20 @@ class LoomClient:
         delivery: dict = payload["delivery"]
         return delivery
 
+    def download(self, run_id: str, max_bytes: int | None = 64 * 1024 * 1024) -> bytes:
+        """单次交付的产物文件本体（attachment 字节流）。
+
+        越界口径在服务端钉死：文件路径只取账本 output_path，客户端没有任何
+        能影响文件选择的输入；越权与不存在同返 404（与明细同裁决）。
+        传输复用 `_request` 的既有请求点（binary=True 跳过 JSON 解析），
+        不新增请求入口；`max_bytes` 默认 64 MiB，超限抛 LoomError 而不是
+        无限读入内存（嵌入方进程不该被超大响应打满）。
+        """
+        safe_id = quote(run_id, safe="")
+        return cast(bytes, self._request(
+            "GET", f"/api/deliveries/{safe_id}/download",
+            binary=True, max_bytes=max_bytes))
+
     def locks(self, pipeline: str | None = None) -> list:
         """锁漂移巡检：当前流水线 YAML vs 当前锁文件对不对得上。
 
@@ -322,3 +389,96 @@ class LoomClient:
         """
         return self._get("/api/locks", {"pipeline": pipeline} if pipeline else None
                          ).get("pipelines") or []
+
+
+class AsyncLoomClient:
+    """异步面：用 `asyncio.to_thread` 包同步客户端，方法表与 `LoomClient` 同源。
+
+    不开第二条实现路径——传输、错误模型、语义边界全部复用同步面；异步调用方
+    拿到的是可 await 的 API，不是被线程池语义重新解释过的另一套行为。
+    """
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8910",
+                 api_key: str = "", token: str | None = None,
+                 timeout: float = 30.0, retries: int = 0,
+                 backoff: float = 0.5):
+        self._sync = LoomClient(base_url=base_url, api_key=api_key,
+                                token=token, timeout=timeout,
+                                retries=retries, backoff=backoff)
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None,
+                 timeout: float = 30.0, retries: int = 0,
+                 backoff: float = 0.5) -> AsyncLoomClient:
+        client = cls(timeout=timeout, retries=retries, backoff=backoff)
+        client._sync = LoomClient.from_env(env, timeout, retries=retries, backoff=backoff)
+        return client
+
+    async def health(self) -> dict:
+        return await asyncio.to_thread(self._sync.health)
+
+    async def submit(self, query: str | None = None, inputs: dict | None = None,
+                     pipeline: str | None = None, title: str | None = None,
+                     wait: bool = False, output: str | None = None) -> dict:
+        return await asyncio.to_thread(
+            self._sync.submit, query=query, inputs=inputs, pipeline=pipeline,
+            title=title, wait=wait, output=output)
+
+    async def generate(self, query: str | None = None, inputs: dict | None = None,
+                       pipeline: str | None = None, title: str | None = None,
+                       output: str | None = None, timeout: float = 300.0,
+                       poll_interval: float = 1.0,
+                       approval_handler: Callable[[dict], str] | None = None) -> dict:
+        return await asyncio.to_thread(
+            self._sync.generate, query=query, inputs=inputs, pipeline=pipeline,
+            title=title, output=output, timeout=timeout,
+            poll_interval=poll_interval, approval_handler=approval_handler)
+
+    async def run_workflow(self, pipeline: str, inputs: dict,
+                           wait: bool = False, output: str | None = None) -> dict:
+        return await asyncio.to_thread(
+            self._sync.run_workflow, pipeline, inputs, wait=wait, output=output)
+
+    async def status(self, task_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.status, task_id)
+
+    async def wait(self, task_id: str, timeout: float = 300.0,
+                   poll_interval: float = 1.0) -> dict:
+        return await asyncio.to_thread(self._sync.wait, task_id,
+                                       timeout=timeout, poll_interval=poll_interval)
+
+    async def artifacts(self, task_id: str) -> list:
+        return await asyncio.to_thread(self._sync.artifacts, task_id)
+
+    async def download(self, run_id: str, max_bytes: int | None = 64 * 1024 * 1024) -> bytes:
+        return await asyncio.to_thread(self._sync.download, run_id, max_bytes=max_bytes)
+
+    async def cancel(self, task_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.cancel, task_id)
+
+    async def pause(self, task_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.pause, task_id)
+
+    async def resume(self, task_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.resume, task_id)
+
+    async def rerun(self, task_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.rerun, task_id)
+
+    async def approve(self, task_id: str, note: str = "") -> dict:
+        return await asyncio.to_thread(self._sync.approve, task_id, note=note)
+
+    async def reject(self, task_id: str, reason: str = "") -> dict:
+        return await asyncio.to_thread(self._sync.reject, task_id, reason=reason)
+
+    async def approvals(self) -> list:
+        return await asyncio.to_thread(self._sync.approvals)
+
+    async def deliveries(self, limit: int = 50) -> list:
+        return await asyncio.to_thread(self._sync.deliveries, limit=limit)
+
+    async def delivery(self, run_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.delivery, run_id)
+
+    async def locks(self, pipeline: str | None = None) -> list:
+        return await asyncio.to_thread(self._sync.locks, pipeline=pipeline)
