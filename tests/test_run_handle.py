@@ -323,6 +323,8 @@ class TestDurableArtifacts:
     def test_missing_ledger_does_not_get_created_by_a_read(self, tmp_path, monkeypatch):
         """查一个从没跑过的 id：给空表，且不因为读一次就把 deliveries.db 建出来。"""
         state = tmp_path / "empty-state"
+        monkeypatch.delenv("LOOM_DATABASE_URL", raising=False)
+        monkeypatch.delenv("DOC_PIPELINE_DATABASE_URL", raising=False)
         monkeypatch.setenv("LOOM_STATE_DIR", str(state))
         assert RunHandle(_StubOrch(), "never-ran").artifacts() == []
         assert not (state / "deliveries.db").exists(), "只读路径不许有建库副作用"
@@ -335,6 +337,8 @@ class TestDurableArtifacts:
         state = tmp_path / "broken-state"
         state.mkdir()
         (state / "deliveries.db").write_bytes(b"not a sqlite database file at all")
+        monkeypatch.delenv("LOOM_DATABASE_URL", raising=False)
+        monkeypatch.delenv("DOC_PIPELINE_DATABASE_URL", raising=False)
         monkeypatch.setenv("LOOM_STATE_DIR", str(state))
         assert RunHandle(_StubOrch(), "t1").artifacts() == []
         assert RunHandle(_StubOrch(), "t1").to_dict()["artifacts"] == []

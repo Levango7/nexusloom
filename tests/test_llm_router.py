@@ -425,12 +425,12 @@ class TestChatCostRecording:
             content, name = asyncio.run(router.chat_async(messages))
         assert name == "p0"
         assert content == "同一份回复内容"
-        rows_after_async = _fetch_cost_rows(cost_tracker._db_path)
+        rows_after_async = _fetch_cost_rows(cost_tracker._pool._db_path)
         assert len(rows_after_async) == 1
 
         with patch("loom_core.llm_router._call_llm", return_value="同一份回复内容"):
             router.chat(messages)
-        rows = _fetch_cost_rows(cost_tracker._db_path)
+        rows = _fetch_cost_rows(cost_tracker._pool._db_path)
         assert len(rows) == 2
         assert rows[0][0] == rows[1][0] == "p0"
         assert rows[0][1] == rows[1][1] == "m0"
@@ -441,7 +441,7 @@ class TestChatCostRecording:
         router = _make_single_router()
         with patch("loom_core.llm_router._call_llm", return_value="ok"):
             router.chat([{"role": "user", "content": "hi"}])
-        rows = _fetch_cost_rows(cost_tracker._db_path)
+        rows = _fetch_cost_rows(cost_tracker._pool._db_path)
         assert len(rows) == 1
         assert rows[0][0] == "p0"
         assert cost_tracker.total_cost() > 0

@@ -23,6 +23,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from loom_core.cost_tracker import CostTracker  # noqa: E402
 from loom_core.db_backend import (  # noqa: E402
     SqlitePool,
     _translate,
@@ -30,6 +31,8 @@ from loom_core.db_backend import (  # noqa: E402
     resolve_backend,
     translate,
 )
+from loom_core.deliveries import DeliveryLedger  # noqa: E402
+from loom_core.quality_feedback import QualityFeedback  # noqa: E402
 from loom_core.task_queue import TaskQueue  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -74,6 +77,21 @@ class TestDsnResolution:
         pool = resolve_backend("", "tasks.db")
         assert pool.dialect == "sqlite"
         assert pool._db_path.endswith("tasks.db")
+
+    @pytest.mark.parametrize(("factory", "filename"), [
+        (DeliveryLedger, "deliveries.db"),
+        (CostTracker, "cost.db"),
+        (QualityFeedback, "quality.db"),
+    ])
+    def test_store_explicit_path_beats_pg_env(self, monkeypatch, tmp_path, factory, filename):
+        monkeypatch.setenv("LOOM_DATABASE_URL", "postgresql://invalid@127.0.0.1:1/db")
+        path = str(tmp_path / filename)
+        store = factory(path)
+        try:
+            assert store._pool.dialect == "sqlite"
+            assert store._pool._db_path == path
+        finally:
+            store._pool.close()
 
 
 class TestDialectTranslation:
@@ -762,8 +780,67 @@ class TestPostgresDeliveryCostQuality:
         qf = _QF(PG_URL)
         with qf._conn() as conn:
             conn.execute("DELETE FROM quality_history")
+            conn.execute("DELETE FROM quality_runs")
         qf.close()
         yield
+
+    def test_env_drives_default_stores_and_read_paths(self, monkeypatch, tmp_path):
+        """B5：只设 LOOM_DATABASE_URL，默认写口与两个降级读口都必须落在同一 PG 库。"""
+        from loom_core import run_metrics
+        from loom_core.run_handle import RunHandle
+
+        monkeypatch.setenv("LOOM_DATABASE_URL", PG_URL)
+        monkeypatch.delenv("DOC_PIPELINE_DATABASE_URL", raising=False)
+        state = tmp_path / "state"
+        monkeypatch.setenv("LOOM_STATE_DIR", str(state))
+        rid = f"pg{uuid.uuid4().hex[:10]}"
+        ledger = DeliveryLedger()
+        tracker = CostTracker()
+        feedback = QualityFeedback()
+        try:
+            assert ledger._pool.dialect == "postgres"
+            assert tracker._pool.dialect == "postgres"
+            assert feedback._pool.dialect == "postgres"
+            ledger.record({
+                "run_id": rid, "pipeline": "env-pipe", "status": "done",
+                "finished_at": 1000.0,
+                "nodes": [{"node": "writer", "artifact_keys": ["content"],
+                           "status": "success"}],
+            })
+            tracker.record("cloudflare", 100, 20, cost=0.125, task_id=rid)
+            feedback.record_overall(rid, 91.5)
+
+            assert run_metrics.collect_run_metrics(rid) == (pytest.approx(0.125), 91.5)
+
+            class _NoStateOrch:
+                task_queue = None
+
+                def get_task(self, task_id):
+                    return None
+
+                def run_store(self):
+                    return None
+
+            payload = RunHandle(_NoStateOrch(), rid).to_dict()
+            assert payload["source"] == "deliveries", payload
+            assert payload["pipeline"] == "env-pipe"
+            assert payload["artifacts"] == [{
+                "kind": "artifact", "node": "writer", "keys": ["content"],
+                "status": "success",
+            }]
+            assert not (state / "deliveries.db").exists()
+            assert not (state / "cost.db").exists()
+            assert not (state / "quality.db").exists()
+        finally:
+            with ledger._pool.conn() as conn:
+                conn.execute("DELETE FROM deliveries WHERE run_id = ?", (rid,))
+            ledger._pool.close()
+            with tracker._conn() as conn:
+                conn.execute("DELETE FROM cost_log WHERE task_id = ?", (rid,))
+            tracker.close()
+            with feedback._conn() as conn:
+                conn.execute("DELETE FROM quality_runs WHERE task_id = ?", (rid,))
+            feedback.close()
 
     def test_delivery_ledger_pg(self):
         """DeliveryLedger: record/get/list/cleanup 在 PG 上成立。"""

@@ -15,7 +15,8 @@ ANCHORS = [
     ("loom_core/message_bus_v3.py", 128, "save_message"),
     ("loom_core/message_store.py", 171, "sqlite3.connect"),
     ("loom_core/audit.py", 31, "def write_audit"),
-    ("loom_core/deliveries.py", 86, "def record"),
+    # 2026-11-29 B5：默认后端接线去掉提前解析的 SQLite 路径，按整行原文重钉。
+    ("loom_core/deliveries.py", 84, "def record"),
     # Stage 3a：审批的三个写点从 approvals.py 搬进了 RunStore（投影 + 同事务事件）。
     # §1 那一行"审批本身就是一个写面"的结论必须指向新位置，而不是退役成无处可指。
     # Stage 3c 补账把这三口整体下推 12 行（`close_run` 长成条件裁决版）。
@@ -42,11 +43,12 @@ ANCHORS = [
     ("loom_core/task_queue.py", 134, "add_column_if_missing"),
     ("loom_core/checkpoint_manager.py", 38, "def save"),
     ("loom_core/checkpoint_manager.py", 87, "os.replace"),
-    ("loom_core/run_handle.py", 124, "def status"),
+    # 2026-11-29 B5：读侧改走后端工厂，按整行原文重钉，不按固定偏移推算。
+    ("loom_core/run_handle.py", 125, "def status"),
     # Stage 3b：`projection()` 新读维插在 artifacts 之前，三个方法一起下移 25 行。
-    ("loom_core/run_handle.py", 203, "def artifacts"),
-    ("loom_core/run_handle.py", 261, "def _ledger_record"),
-    ("loom_core/run_handle.py", 306, "def to_dict"),
+    ("loom_core/run_handle.py", 204, "def artifacts"),
+    ("loom_core/run_handle.py", 262, "def _ledger_record"),
+    ("loom_core/run_handle.py", 313, "def to_dict"),
     ("loom_core/db_backend.py", 90, "add_column_if_missing"),
     # 2026-11-10 再钉一次：origin/main 5bf6445（L4-01 run-metrics）+ 25aed24（C-23 二次修正）
     # 两批把 dag_executor.py 推了 14 行、pipeline.py 推了 6~14 行（cancel/resume +6、
@@ -124,7 +126,7 @@ ANCHORS = [
     ("loom_core/scheduler.py", 338, "def resolve_lock_path"),
     ("loom_core/scheduler.py", 357, "def lock_drift"),
     # 账本的读口：`list` 在本批之前**没有任何生产调用者**（只有测试读它）。
-    ("loom_core/deliveries.py", 129, "def list(self, limit"),
+    ("loom_core/deliveries.py", 127, "def list(self, limit"),
 ]
 
 root = pathlib.Path(__file__).resolve().parent.parent

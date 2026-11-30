@@ -1017,10 +1017,16 @@ curl -X POST http://127.0.0.1:8910/api/webhooks/ci-deploy \
 
 `--worker` 可以起多份、跑在多台机器上。
 
-**状态后端可换**（2026-10-12，spec §5.4 P1-B）：`LOOM_DATABASE_URL`
-指向 Postgres 时队列走 PG（`pip install nexusloom[postgres]`），多机无需共享
-文件系统、由数据库提供并发事务；不设则维持 SQLite WAL——`LOOM_STATE_DIR`
-指向**同一份持久卷**（跨机共享需要是真共享文件系统，不是本地盘各自一份）。
+**状态后端可换**（2026-11-29 收口，spec §5.4 P1-B）：`LOOM_DATABASE_URL`
+指向 Postgres 时，任务队列、RunStore（运行/事件/节点/审批/排程）、交付账本、
+成本与质量记录统一走 PG（`pip install nexusloom[postgres]`）；旧名
+`DOC_PIPELINE_DATABASE_URL` 过渡期可读，显式 `db_path` 优先。不设则维持
+SQLite WAL——`LOOM_STATE_DIR` 指向**同一份持久卷**（跨机共享需要是真共享
+文件系统，不是本地盘各自一份）。
+
+> 边界：消息总线持久化与 JSONL 审计仍是本地文件形态，不随
+> `LOOM_DATABASE_URL` 迁移；上文的“无需共享盘”只覆盖队列与运行态，不覆盖
+> 这两类本地文件，也不宣称多实例 admin 已完成。
 
 ```bash
 # SQLite（默认）：同一份 state 目录
@@ -1182,12 +1188,14 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4128 个测试口径（collected−skipped）**（`4128 passed, 25 skipped, 6 deselected`，2026-12-01 按 +100 条
+**4131 个测试本机全绿**（`4131 passed, 26 skipped, 6 deselected`，2026-12-01 按 +109 条
 （封装批 SDK 8 条 + 重定向凭证剥离 2 条 + GET 幂等重试 4 条 + 能力契约 DocumentSpec 52 条
 + DocumentResult 投影 13 条 + MCP 工具面 profile 6 条 + 能力面提交入口 8 条 + HTTP 端点 3 条
-+ 离线端到端冒烟 1 条）自 4028 同 skipped 集推为；当前收集 4153（Linux 预算内）；
-2026-11-29 按 +6 条
-（shutdown 等待/超时、同名任务线程登记、finalize 异常清账、线程启动失败回滚、checkpoint 清理并发消失）自 4022 同 skipped 集推为；当前收集 4059；
++ 离线端到端冒烟 1 条
++ shutdown 等待/超时、同名任务线程登记、finalize 异常清账、线程启动失败回滚、checkpoint 清理并发消失 6 条
++ B5 默认后端接线 4 条：三个存储显式路径优先 / 仅环境变量驱动的真实 PG 写读一体，
+其中 PG 判据在无 `LOOM_TEST_PG_URL` 时 skip）
+自 4022/25 推为；当前收集 4157（Linux 预算内）；
 2026-11-28 按 +14 条
 （A6 逐产物保留期：过期删文件+行 / 无保留期保留文件 / 保留期未到保留文件 / 文件缺失不炸 / retention_until 读回 / 配置读取 / 默认 0 / enabled 含 deliverables_days / 写侧填与不填 / 只配 deliverables_days 也回收 / 固定路径被覆盖时保留新文件 / 缺文件身份时只删行）自 4008 同 skipped 集推为；2026-11-28 按 A5 合并后收集 4033 与 skipped 25 对账自 4005 推为；2026-11-26 按 +4 条
 （A5 运行间差异：配置变 / 首次无上次 / 越权不可见 / admin 跨 principal 可见）自 4001 同 skipped 集推为；2026-11-26 按 +2 条
