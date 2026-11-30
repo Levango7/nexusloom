@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-30，能力契约第三刀：提交入口）
+
+- **`loom_core/capability_submit.py`**：`submit_spec(orch, raw_spec, *, owner,
+  wait) -> job_id`——文档类型路由 pipeline（`TYPE_PIPELINES` 表，缺省
+  `config.default_pipeline`/`docgen`，调用方不选 pipeline）；`spec_to_query`
+  确定性渲染自由文本输入；声明了类型化 inputs 的 pipeline 显式拒绝（v1 边界）。
+- 判据 `tests/test_capability_submit.py` 8 条（渲染确定性、路由表、类型化拒绝、
+  owner/wait 透传、临时文件生命周期、非法 spec）；mypy 95 源文件、ruff 全绿。
+
 ### Added（2026-11-29，MCP 工具面 profile）
 
 - **`LOOM_MCP_PROFILE=full|ability|ops`**：ability 只暴露能力面 2 工具

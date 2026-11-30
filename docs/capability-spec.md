@@ -94,6 +94,15 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   `project_result(sources_used=...)` 注入。
 - **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
 
+## 3.5 提交语义（`capability_submit.submit_spec`，2026-11-30 第三刀）
+
+- 入口：`submit_spec(orch, raw_spec, *, owner="", wait=False) -> str`（job_id）。
+- pipeline 由 `type` 路由（`TYPE_PIPELINES` 表，缺省 `config.default_pipeline`，
+  再缺省 `docgen`）；**调用方不直接选 pipeline**。
+- v1 只支持自由文本入口：pipeline 声明了类型化 inputs 时显式拒绝（适配层不在
+  本模块做）；输入文档由 `spec_to_query` 确定性渲染（topic 首行，受众/约束/源分节）。
+- `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
+
 ## 4. v1 已拍板的四个点（2026-11-29）
 
 1. **`type` 用闭集**：可路由、可校验；扩展走 `schema_version` 升级，不加自由字符串。
