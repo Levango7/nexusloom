@@ -90,9 +90,9 @@ def test_cleanup_ages_out_overall_rows(feedback):
 
 
 # ─── 2. run_metrics：两个来源都读、单侧坏不连坐、空 id 不碰库 ──
-# 读侧按当前 env 的规范路径短构造 store（#120：单例会把路径冻死在出生
+# 读侧按当前 env 的后端选择短构造 store（#120：单例会把路径冻死在出生
 # 那一刻的 LOOM_STATE_DIR 上，tmp 被 pytest 清退后整条进程都读不到库），
-# 所以判据钉的是「构造时传的 db_path」和「绝不碰进程级单例」。
+# 所以判据钉的是「当前环境真实读数」和「绝不碰进程级单例」。
 
 class _Cost:
     def __init__(self, value=0.0, boom=False):
@@ -122,17 +122,6 @@ class _Qual:
 
     def close(self):
         self.closed = True
-
-
-class _FakePaths:
-    """记下每次 store_path 调用，证明读侧按当前环境取规范路径。"""
-
-    def __init__(self):
-        self.seen: list[str] = []
-
-    def store_path(self, name: str) -> str:
-        self.seen.append(name)
-        return f"/fake/state/{name}"
 
 
 def test_collect_reads_both_sources(monkeypatch):
@@ -177,23 +166,22 @@ def test_collect_uses_float_for_sqlite_text_safety(monkeypatch):
     assert quality == 0.0
 
 
-def test_collect_resolves_the_canonical_path_at_call_time(monkeypatch):
-    """db_path 必须来自**调用时刻**的 state_paths.store_path，而不是任何
-    出生时刻冻住的路径——#120 的炸法就是后者。"""
-    paths = _FakePaths()
-    monkeypatch.setattr(run_metrics, "state_paths", paths)
-    seen_db: list[str] = []
+def test_collect_resolves_the_sqlite_state_dir_at_call_time(monkeypatch, tmp_path):
+    """#120 回归：换 LOOM_STATE_DIR 后必须读新目录，不能沿用出生时的库。"""
+    monkeypatch.delenv("LOOM_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DOC_PIPELINE_DATABASE_URL", raising=False)
+    first = tmp_path / "first"
+    monkeypatch.setenv("LOOM_STATE_DIR", str(first))
+    tracker = CostTracker()
+    tracker.record("cloudflare", 100, 20, cost=1.5, task_id="run-4")
+    tracker.close()
+    feedback = QualityFeedback()
+    feedback.record_overall("run-4", 60.0)
+    feedback.close()
+    assert run_metrics.collect_run_metrics("run-4") == (pytest.approx(1.5), 60.0)
 
-    def _cost_cls(db_path=""):
-        seen_db.append(db_path)
-        return _Cost(1.5)
-
-    monkeypatch.setattr("loom_core.cost_tracker.CostTracker", _cost_cls)
-    monkeypatch.setattr("loom_core.quality_feedback.QualityFeedback", lambda db_path="": _Qual(60.0))
-    cost, quality = run_metrics.collect_run_metrics("run-4")
-    assert paths.seen == ["cost.db", "quality.db"]
-    assert seen_db == ["/fake/state/cost.db"]
-    assert cost == pytest.approx(1.5) and quality == pytest.approx(60.0)
+    monkeypatch.setenv("LOOM_STATE_DIR", str(tmp_path / "second"))
+    assert run_metrics.collect_run_metrics("run-4") == (0.0, 0.0)
 
 
 def test_collect_never_touches_the_process_global_singletons(monkeypatch, tmp_path):
