@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import re
 import sys
@@ -285,7 +286,7 @@ class MCPServer:
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 })
             elif method == "tools/list":
-                return self._ok(req_id, {"tools": TOOLS})
+                return self._ok(req_id, {"tools": _tools_for_profile()})
             elif method == "tools/call":
                 return self._handle_tool_call(req_id, params)
             elif method == "ping":
@@ -299,6 +300,8 @@ class MCPServer:
     def _handle_tool_call(self, req_id: Any, params: dict) -> dict:
         name = params.get("name", "")
         args = params.get("arguments", {})
+        if name not in {tool.get("name") for tool in _tools_for_profile()}:
+            return self._error(req_id, -32602, f"Unknown tool: {name}")
 
         if name == "generate_document":
             return self._tool_generate_document(req_id, args)
@@ -674,8 +677,35 @@ class MCPServer:
         sys.stdout.flush()
 
 
+#: MCP 工具面 profile：full=全部（缺省，现状不变）；ability=能力面 2 工具；
+#: ops=其余 7 个。非法值回落 full，不炸。
+PROFILE_ENV = "LOOM_MCP_PROFILE"
+ABILITY_TOOLS = frozenset({"generate_document", "get_task"})
+
+
+def _profile() -> str:
+    raw = (os.environ.get(PROFILE_ENV) or "full").strip().lower()
+    return raw if raw in ("full", "ability", "ops") else "full"
+
+
+def _tools_for_profile() -> list[dict[str, Any]]:
+    profile = _profile()
+    if profile == "full":
+        return list(TOOLS)
+    if profile == "ability":
+        return [tool for tool in TOOLS if tool.get("name") in ABILITY_TOOLS]
+    return [tool for tool in TOOLS if tool.get("name") not in ABILITY_TOOLS]
+
+
 def run_mcp_server(orch=None):
     """启动 MCP server（stdio 模式）"""
+    # 封装纪律（2026-11-28 批）：Windows 管道默认 cp936 会坏 MCP 帧——宿主按
+    # utf-8 解码字节流，子进程必须先把自己的三流重配成 utf-8。只收窄到真
+    # TextIOWrapper（假流 / 已关闭流不误伤），失败静默不阻断启动。
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if isinstance(_stream, io.TextIOWrapper) and getattr(_stream, "encoding", "").lower().replace("-", "") != "utf8":
+            with contextlib.suppress(OSError, ValueError):
+                _stream.reconfigure(encoding="utf-8")
     if orch is None:
         from . import PipelineOrchestrator
         orch = PipelineOrchestrator(

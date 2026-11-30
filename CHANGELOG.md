@@ -7,6 +7,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-30，能力面 HTTP 端点 + JS SDK）
+
+- **`POST /api/capability/document`**：DocumentSpec → `{job_id, spec_hash, waited}`；
+  与进程内 `submit_spec` 同一校验/路由/渲染；规格错误 400（`invalid_document_spec`
+  + fields 可定位），pipeline 声明类型化输入 400（`capability_rejected`）；
+  OpenAPI 收录；owner 取当前 principal。
+- **JS SDK `submitCapability(spec, {wait})`**：零依赖客户端调同一端点；
+  `sdk/js` 套件加 fetchImpl 注入判据（URL/body 逐字节断言）。
+- 判据：`tests/test_capability_endpoint.py` 3 条真 HTTP（成功 / 400 fields /
+  类型化拒绝）+ JS 套件 1 条；mypy/ruff 全绿。
+
+### Added（2026-11-30，能力契约第三刀：提交入口）
+
+- **`loom_core/capability_submit.py`**：`submit_spec(orch, raw_spec, *, owner,
+  wait) -> job_id`——文档类型路由 pipeline（`TYPE_PIPELINES` 表，缺省
+  `config.default_pipeline`/`docgen`，调用方不选 pipeline）；`spec_to_query`
+  确定性渲染自由文本输入；声明了类型化 inputs 的 pipeline 显式拒绝（v1 边界）。
+- 判据 `tests/test_capability_submit.py` 8 条（渲染确定性、路由表、类型化拒绝、
+  owner/wait 透传、临时文件生命周期、非法 spec）；mypy 95 源文件、ruff 全绿。
+
+### Added（2026-11-29，MCP 工具面 profile）
+
+- **`LOOM_MCP_PROFILE=full|ability|ops`**：ability 只暴露能力面 2 工具
+  （`generate_document`/`get_task`），ops 暴露其余 7 个，缺省 full（现状不变）。
+  `tools/list` 按 profile 过滤，`tools/call` 对非当前 profile 的工具返回
+  -32602 Unknown tool——挂件宿主只看到能力面，运维面不暴露给宿主 agent。
+- 判据 `tests/test_mcp_profiles.py` 6 条（默认 full、ability/ops 集合、
+  非法值回落、跨 profile 调用拒绝）；mypy 94 源文件、ruff 全绿。
+
+### Added（2026-11-29，能力契约第二刀：DocumentResult 投影）
+
+- **`loom_core/capability_result.py`**：`project_result(raw_spec, task, *,
+  delivery=None, sources_used=None) -> DocumentResult`——把一次运行的可确定
+  事实投影成能力面结果：状态映射（done/failed→failed/approval_required，
+  未终态拒绝）、交付物清单（只投 `deliverable`，缺则按 `output_path` 补）、
+  正文约束检查（length 的 words/chars/sections、must_cover/must_avoid 子串）、
+  deadline 对比、`spec_hash` 与提交侧同算法重算。
+- **不投影的（引擎未记录，不猜）**：`sources_used` v1 恒空（编排层可注入）、
+  质量分；无正文时约束检查记 `warn` + `low_confidence` 不确定性，不冒充通过。
+- 判据 `tests/test_capability_result.py` 13 条全绿（verdict 三分支、
+  approval_required、cancelled 语义、deadline、artifacts 回退、指纹一致）；
+  mypy 94 源文件、ruff 全绿。
+
+### Added（2026-11-29，能力契约 DocumentSpec v1）
+
+- **能力面窄契约**：`loom_core/capability.py` 新增 `DocumentSpec` 字段定义与
+  `parse_spec`/`spec_hash`——闭集类型、严格未知字段拒绝、点点字段路径错误
+  （形状与 `input_schema` 同源 `{field, reason}`）。只做规格校验与指纹，
+  不提交、不落盘；提交入口与 `DocumentResult` 投影在后续批次接。
+- **边界决策**：`type` 闭集；`file` 源限 `allowed_source_roots` containment
+  （未配置 fail-closed，`..` 与绝对路径拒绝）；`constraints` 不满足 =
+  `done` + `verdict`（仅预算/截止超限才 failed）；`review` 缺省 `auto`，
+  运维可用 `LOOM_CAPABILITY_REVIEW_FLOOR=human` 抬升（策略不改变 `spec_hash`）。
+- `spec_hash` = 规范化 JSON（键排序、去 `None`、紧凑分隔符、UTF-8）的 sha256，
+  不填默认值：显式写 `review: auto` 与省略 hash 不同，同一写法恒定。
+- 文档 `docs/capability-spec.md`：字段表 / 校验规则 / 两条语义铁律 /
+  DocumentResult 对偶 / 版本与弃用纪律 / 与 MAOP 四件契约的接缝。
+- 判据 `tests/test_capability_spec.py` 52 条全绿（含 fail-closed formats、
+  file containment、错误聚合形状）；mypy 93 源文件、ruff 全绿。
+
+### Fixed（2026-11-28，shutdown/checkpoint 竞态）
+
+- `run_plan(wait=False)` 按线程身份登记后台计划，`shutdown()` 在统一 5 秒截止内有界等待；
+  超时在关闭 bus/queue/registry 前抛 `RuntimeError`，调用方释放任务后可重试。同名 task ID
+  的并发/重跑不再覆盖仍在运行的线程登记；finalize 异常与线程启动失败都会清回登记。
+- checkpoint 过期清理把 `is_file/stat/unlink` 放入同一异常边界：文件并发消失时静默跳过，
+  其他 OSError 仍记 warning。
+- 6 条确定性回归覆盖等待顺序、超时资源保持、同名 ID 登记、finalize 异常清账、启动失败回滚
+  与并发消失；本批不改 `run_plan_async`、shutdown 期间新启动任务或并发调用 shutdown 的既有语义。
+
 ### Added（2026-11-26，A5 运行间差异视图）
 
 - **`GET /api/deliveries/<run_id>` 新增 `previous_run_id` + `run_diff`**：
@@ -19,6 +89,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   查询。判据 `tests/test_a5_run_diff.py` 4 条真 HTTP。
 - 边界：只报告指纹变没变、哪些节点变了，原因仍靠 `loom plan --diff`
   （当前文件 vs 锁）那半边回答。
+### Added（2026-11-28，封装第三刀：重定向凭证剥离 + GET 幂等重试）
+
+- **跨源重定向剥离 Authorization**：`_NoCrossOriginAuthRedirect` handler + 客户端级
+  `build_opener`；同源跳转保留凭证、跨源去掉（security 审查 Minor #2 收口）。
+  判据 `tests/test_client_redirect.py` 2 条（同源保留 / 跨源剥离）。
+- **GET 幂等重试**：`LoomClient(..., retries=0, backoff=0.5)` 仅对 GET 的连接失败与 5xx
+  重试，指数退避封顶 8s；POST 永不重试（提交类重放=第二次运行，决定留给调用方）。
+  判据 `tests/test_client_retry.py` 4 条（GET 重试到成功 / POST 不重试 / 默认关 / 4xx 不重试）。
+
+### Added（2026-11-28，封装第二刀：SDK 产物下载 + 异步面）
+
+- **`LoomClient.download(run_id)`**：`GET /api/deliveries/{run_id}/download` 字节通道
+  （`_request(binary=True)` 复用既有请求点，不新增请求入口）；越界口径服务端已钉死
+  （账本 output_path、越权=不存在=404、文件名 RFC 5987 消毒）。
+- **`AsyncLoomClient`**：`asyncio.to_thread` 镜像同步面全部方法（含 generate/wait/download），
+  不开第二条实现路径；错误模型与语义边界全部复用同步面。
+- 同源登记：`_ROUTES` 增 `download`；`docs/sdk.md` 方法表与异步使用段同步；
+  README 测试计数按 collected−skipped 口径推为 4012。
+- 判据 `tests/test_client_download.py` 8 条：帧形状 / 路由同源 / 404 错误模型 /
+  异步 download 往返 / 异步 generate 往返 / 异步错误透传 / max_bytes 超限抛错 / run_id 编码。
+- security 独立审查（Risk Low，Critical/Important 无）：按 Minor 修 `download` 的 `max_bytes`
+  上限（默认 64 MiB，超限抛 `LoomError`，不无限读内存）、`run_id` 先 `quote`、
+  `docs/sdk.md` 语义边界与 README 计数口径两处自相矛盾修正；重定向携带 Authorization
+  为既有 `_request` 全族问题（非本批引入，待立项）。
+
+### Added（2026-11-28，封装第一刀：Windows stdio utf-8 纪律）
+
+- **`run_mcp_server` 入口三流重配 utf-8**：Windows 管道默认 cp936 会坏 MCP
+  帧（宿主按 utf-8 解、子进程按 cp936 编码）；入口首行收窄到真
+  `TextIOWrapper` 重配 stdin/stdout/stderr，失败静默不阻断启动。
+  判据 `tests/test_mcp_stdio_utf8.py` 两条：假流单测 + `PYTHONIOENCODING=cp936`
+  真子进程 initialize/tools/list 中文回帧往返。
 
 ### Added（2026-11-26，A4 安装证据债补齐）
 

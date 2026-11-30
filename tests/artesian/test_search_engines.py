@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from artesian.search_engines import (
@@ -352,6 +354,13 @@ class TestCreateEngine:
 class TestFirecrawlExtractor:
     """Firecrawl 网页提取"""
 
+    @pytest.fixture(autouse=True)
+    def _no_dns(self, monkeypatch):
+        def fail_dns(hostname):
+            raise AssertionError(f"unexpected DNS lookup: {hostname}")
+
+        monkeypatch.setattr("artesian.url_guard._resolve_hostname", fail_dns)
+
     def test_is_available_tracks_key(self):
         """可用性只由 key 决定——消费方（fetcher）靠它决定要不要走增强路径。
 
@@ -377,7 +386,7 @@ class TestFirecrawlExtractor:
         mock_resp.__enter__ = lambda self: mock_resp
         mock_resp.__exit__ = lambda *a: False
         with patch("artesian.search_engines._guarded_urlopen", return_value=mock_resp):
-            result = ext.scrape("http://example.com")
+            result = ext.scrape("https://8.8.8.8/")
         assert result["success"] is True
         assert "Title" in result["markdown"]
 

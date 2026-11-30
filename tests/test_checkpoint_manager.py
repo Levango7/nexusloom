@@ -89,3 +89,25 @@ class TestCheckpointManager:
         os.utime(old, (old_time, old_time))
         mgr.cleanup_old(max_age_days=7)
         assert not old.exists()
+
+    def test_cleanup_old_tolerates_file_disappearing_before_stat(
+            self, tmp_path, monkeypatch):
+        mgr = CheckpointManager(str(tmp_path))
+        old = tmp_path / "old.json"
+        old.write_text("{}", encoding="utf-8")
+        old_time = time.time() - 10 * 86400
+        import os
+        os.utime(old, (old_time, old_time))
+        assert old.is_file(), "前置：待清理文件必须存在且为普通文件"
+
+        real_is_file = type(old).is_file
+
+        def vanish_after_is_file(path):
+            is_file = real_is_file(path)
+            if path == old and is_file:
+                path.unlink()
+            return is_file
+
+        monkeypatch.setattr(type(old), "is_file", vanish_after_is_file)
+        mgr.cleanup_old(max_age_days=7)
+        assert not old.exists(), "并发消失的过期文件不应让清理整体失败"

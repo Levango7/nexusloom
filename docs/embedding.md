@@ -110,8 +110,20 @@ Modulo 等已有 MCP 工具面的系统无需改成函数 SDK：
 
 - stdio：`python run.py --mcp`
 - Streamable HTTP：`POST /mcp`
+- **工具面 profile**（`LOOM_MCP_PROFILE`）：`full`（缺省，9 工具）/
+  `ability`（2 个：generate_document、get_task）/ `ops`（其余 7 个）。
+  挂件宿主建议 `ability`——运维面工具不给宿主 agent；非法值回落 `full`。
 
 MCP 同样提供 9 个工具：generate_document、run_workflow、get_task、list_tasks、list_pipelines、get_pipeline_info、approve_task、reject_task、resume_task。查询工具带 `readOnlyHint=true`，写/控制工具仍由宿主执行危险确认。
+
+## 8. 平台与密钥纪律
+
+- **Windows 管道 utf-8**：`run_mcp_server` 入口已把 stdin/stdout/stderr 重配 utf-8
+  （Windows 管道默认 cp936 会坏 MCP 帧；判据 `tests/test_mcp_stdio_utf8.py`）。
+  宿主侧读取该子进程输出也必须按 utf-8 解码。
+- **密钥**：`.env` 永不进包（wheel include 口径不含）；密钥只经环境变量或密钥服务注入。
+- **环境变量双读**：`LOOM_*` 优先、`DOC_PIPELINE_*` 回退（MAOP 类部署兼容；
+  判据 `tests/test_env_prefix.py`）。
 
 ## 边界
 

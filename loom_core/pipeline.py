@@ -39,6 +39,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 _REDACT_KEY_RE = re.compile(r"(?i)(api[_-]?key|token|secret|password|credential)")
 
+_SHUTDOWN_TIMEOUT_SECONDS = 5.0
+
 
 def _redact_config(config):
     """递归脱敏配置副本：敏感键的叶子值替换为 ***redacted***，不影响原 config 对象"""
@@ -260,6 +262,7 @@ class PipelineOrchestrator:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
         self._running_tasks: dict[str, PipelineTask] = {}
+        self._plan_threads: set[threading.Thread] = set()
         self._task_callbacks: dict[str, list[Callable]] = {}
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -1534,12 +1537,24 @@ class PipelineOrchestrator:
                 task.status = TaskStatus.FAILED
                 task.error = str(e)
             finally:
-                self._finalize_plan_task(task, plan)
+                try:
+                    self._finalize_plan_task(task, plan)
+                finally:
+                    with self._lock:
+                        self._plan_threads.discard(threading.current_thread())
 
         if wait:
             execute()
         else:
-            threading.Thread(target=execute, daemon=True).start()
+            worker = threading.Thread(target=execute, daemon=True)
+            with self._lock:
+                self._plan_threads.add(worker)
+            try:
+                worker.start()
+            except BaseException:
+                with self._lock:
+                    self._plan_threads.discard(worker)
+                raise
 
         return task
 
@@ -2228,8 +2243,16 @@ class PipelineOrchestrator:
         return self.run_plan(plan, input_file=input_file, task_id=task_id, wait=False)
 
     def shutdown(self):
-        """关闭编排器"""
+        """关闭编排器；后台计划退出前不释放共享资源。"""
         self._stop_event.set()
+        deadline = time.monotonic() + _SHUTDOWN_TIMEOUT_SECONDS
+        with self._lock:
+            workers = list(self._plan_threads)
+        for worker in workers:
+            remaining = max(0.0, deadline - time.monotonic())
+            worker.join(remaining)
+            if worker.is_alive():
+                raise RuntimeError("shutdown timed out waiting for background plans")
         self._cleanup_all_stale_temp(max_age_hours=24)
         self.bus.shutdown()
         self.task_queue.close_all()

@@ -1,0 +1,130 @@
+# 文档能力契约（DocumentSpec v1）
+
+nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事——给我一份文档规格，
+还我一份过质量门禁的产物 + 一份可追溯的生成记录 xor 一份可程序化分诊的失败。
+
+本契约是能力面的**唯一**对外承诺。`pipeline` / 节点 / DAG / 审批台账 / 锁指纹 /
+账本等运行时内部模型属运维面，不承诺稳定、不要求调用方理解。
+
+## 1. DocumentSpec 字段
+
+| 字段 | 类型 | 必填 | 规则与缺省 |
+|---|---|---|---|
+| `schema_version` | int | 是 | 恰好 `1`；其他值拒绝（不兼容未声明的形状） |
+| `type` | enum | 是 | `report` `minutes` `guide` `summary` `proposal` `letter` `other`（闭集） |
+| `topic` | str | 是 | strip 后 1–500 字符；文档主题（不是检索词） |
+| `title` | str | 否 | strip 后 1–200 字符；缺省由引擎从 `topic` 定 |
+| `audience` | object | 否 | 缺省 = 通用读者；见 §1.1 |
+| `constraints` | object | 否 | 验收标准（不是生成保证）；见 §1.2 |
+| `sources` | list | 否 | 最多 20 条；缺省 = 联网检索；见 §1.3 |
+| `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门 |
+| `output_name` | str | 否 | `[A-Za-z0-9._-]{1,100}`，不得含路径分隔符、不得为 `.`/`..`、不得含 `..` |
+| `metadata` | dict[str,str] | 否 | 调用方透传，进追溯不参与路由；≤20 键，键 ≤64 且 `[A-Za-z0-9._-]`，值 ≤500 |
+
+**未知字段一律拒绝**（严格模式）。拼错 `tpoic` 不能静默变成"没主题"。
+
+### 1.1 audience
+
+| 字段 | 规则 |
+|---|---|
+| `role` | str，≤100（如「自动化工程师」） |
+| `level` | `beginner` `intermediate` `expert`（闭集） |
+| `language` | BCP-47 简化：`^[a-z]{2,3}(-[A-Z]{2})?$`（如 `zh-CN`） |
+| `tone` | `formal` `neutral` `casual`（闭集） |
+
+### 1.2 constraints
+
+| 字段 | 规则 |
+|---|---|
+| `length` | `{min?, max?, unit}`；`unit` ∈ `words` `chars` `sections`；正整数；`min ≤ max` |
+| `must_cover` | str[]，≤50 项，每项 strip 后 1–200；与 `must_avoid` 不得有交集 |
+| `must_avoid` | str[]，同 `must_cover` 规则 |
+| `budget` | `{currency, max}`；`currency` 三个大写字母（如 `CNY`）；`max` 数值 >0 |
+| `deadline_seconds` | 正整数 1–86400（墙钟上限） |
+| `formats` | 非空子集：`md` `html` `docx` `pdf` `xlsx` `pptx`；不重复；缺省 `["md"]`；`md` 恒可用；装配层传入 `available_formats` 时按可用集 fail-closed（缺 render extra 整体拒绝，不静默降级），未传时只校验闭集（引擎内核不 import 文档层，可用性探测在装配层） |
+
+### 1.3 sources
+
+| 字段 | 规则 |
+|---|---|
+| `kind` | `file` `url` `text` `kb`（闭集） |
+| `ref` | kind 决定语义：`file`=挂载根内相对路径（见 §4 决策 2）；`url`=http(s) 绝对地址；`text`=内联文本（≤100k 字符）；`kb`=知识库查询（≤200 字符） |
+| `id` | 可选，`[A-Za-z0-9_-]{1,32}`，同一 spec 内唯一；缺省按序编号 |
+| `note` | 可选，≤200 字符 |
+| `required` | bool，缺省 `false`；`true` 且不可用 ⇒ 整体 fail，不降级 |
+
+## 2. 两条语义铁律
+
+1. **`constraints` 是验收标准，不是生成保证。** 生成后逐条检查，结果写进
+   `result.generation_record.checks[]`；不满足 ≠ 没生成。
+   `budget` / `deadline_seconds` 超限 ⇒ `status: failed`（不可交付）；
+   `length` / `must_cover` / `must_avoid` 不满足 ⇒ `status: done` +
+   `verdict: pass_with_warnings` / `fail`（产物仍交付，质量如实呈现）。
+2. **`spec_hash` 是规格指纹。** 规范化 JSON（键排序、去 `None`、紧凑分隔符、
+   `ensure_ascii=False`、UTF-8）的 sha256，形如 `sha256:<64 hex>`。
+不填默认值：同一 spec 显式写 `review: auto` 与省略 `review` 的 hash 不同；
+要相同 hash 就同一写法。同一写法无论提交多少次 hash 恒定。
+
+## 3. DocumentResult v1（对偶，出参）
+
+| 字段 | 规则 |
+|---|---|
+| `job_id` | 能力面作业 id（`run_id` 的对外别名） |
+| `status` | `done` `failed` `approval_required` |
+| `verdict` | `pass` `pass_with_warnings` `fail`；按 `constraints` 检查裁决 |
+| `capability` | `{"name": "document", "version": 1}` |
+| `spec_hash` | 服务端重算的规格指纹（与提交方算的逐字节相等才受理） |
+| `artifacts` | `[{name, mime, bytes, sha256, path?}]` |
+| `generation_record.sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]` |
+| `generation_record.checks` | `[{name, kind: deterministic\|semantic, result: pass\|fail\|warn, threshold?, actual?, evidence?}]` |
+| `generation_record.uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
+| `errors` | failed 时 `[{reason_code, message, recoverable}]`；`reason_code` 为闭集 |
+
+投影规则（`loom_core/capability_result.py`，2026-11-29 第二刀）：
+
+- **状态映射**：`done`→`done`；`failed`/`cancelled`→`failed`（`reason_code`
+  分别为 `engine_failure` / `cancelled`，后者 `recoverable=false`）；
+  `paused`+审批等待→`approval_required`；其余未终态拒绝投影。
+- **verdict**：`done` 时按 checks 裁决（`must_avoid` 命中、`length` 超上限、
+  `deadline` 超限为 fail；`length` 低于下限、`must_cover` 缺项为 warn）；
+  `approval_required` → `pass_with_warnings`（约束未裁决）；`failed` → `fail`。
+- **artifacts** 只投影落盘交付物（`kind=deliverable`，缺则按 `output_path` 补）；
+  节点级 artifact 属运行时内部，不进能力结果。
+- **sources_used 在 v1 恒空**：引擎未按源归因，不猜；知晓归因的编排层可通过
+  `project_result(sources_used=...)` 注入。
+- **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
+
+## 3.5 提交语义（`capability_submit.submit_spec`，2026-11-30 第三刀）
+
+- 入口：`submit_spec(orch, raw_spec, *, owner="", wait=False) -> str`（job_id）。
+- pipeline 由 `type` 路由（`TYPE_PIPELINES` 表，缺省 `config.default_pipeline`，
+  再缺省 `docgen`）；**调用方不直接选 pipeline**。
+- v1 只支持自由文本入口：pipeline 声明了类型化 inputs 时显式拒绝（适配层不在
+  本模块做）；输入文档由 `spec_to_query` 确定性渲染（topic 首行，受众/约束/源分节）。
+- `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
+- HTTP 形态：`POST /api/capability/document`（body `{spec, wait}`）→
+  `{job_id, spec_hash, waited}`；JS SDK `submitCapability` 是它的零依赖客户端。
+
+## 4. v1 已拍板的四个点（2026-11-29）
+
+1. **`type` 用闭集**：可路由、可校验；扩展走 `schema_version` 升级，不加自由字符串。
+2. **`file` 源的边界**：只在运维面配置的 `allowed_source_roots` 内解析；未配置 ⇒
+   `file` 拒绝（fail-closed）；`..` 与符号链接逃逸一律拒。
+3. **约束不满足不算 status 失败**：`status: done` + `verdict`（软约束），
+   仅预算/截止超限才 `status: failed`（硬失败）。
+4. **`review` 缺省 `auto`**：无人值守宿主是常态；运维可配置下限强制 `human`
+   （配置项 v1 预留 `LOOM_CAPABILITY_REVIEW_FLOOR`），强制后 spec 里的 `auto` 被抬升。
+
+## 5. 版本与弃用纪律
+
+- 能力名 `document`，版本 = `schema_version`。破坏性变更升版本，旧版至少保留一个周期。
+- 未知字段拒绝是 v1 纪律；新增可选字段也必须升版本（否则旧服务端会误拒）。
+- 内部字段（节点名/锁指纹/DAG 等）不进 `DocumentResult` 的承诺面；运维面接口随时可变。
+- 任何「生成保证」性质的措辞（如"一定会覆盖"）禁止出现在本文档——只承诺**检查与呈现**。
+
+## 6. 与 MAOP 的接缝（预留）
+
+`DocumentSpec` 不含身份与权限：principal 走传输层（Bearer），审批记录归 MAOP 委托链。
+nexusloom 只回传追溯三件：`job_id`、`spec_hash`、`generation_record`。
+MAOP 的四件最小契约（委托请求/权限声明/审批查询/产物追溯标识）定稿后，
+本契约按追溯标识规范对齐字段名，不新增私有格式。
