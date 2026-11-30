@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-12-01，能力面离线端到端冒烟）
+
+- **真链路闭环**：`tests/test_capability_e2e_offline.py`——HTTP `POST /api/capability/document`
+  → 真 `Scheduler.parse(demo)` → 真 `run_plan`（全离线、无 LLM、无 Key）→
+  `project_result` 投影；断言 done / 交付物 / 文本约束 pass / verdict pass。
+  沙盒照抄 `loom_core/demo.py`（状态目录 + chdir 隔离，不写仓库）。
+- 此前六批判据均用 stub run_plan 只测形状；本批把「规格进 → 过门禁产物出」
+  升级为链路证据。
+
 ### Added（2026-11-30，能力面 HTTP 端点 + JS SDK）
 
 - **`POST /api/capability/document`**：DocumentSpec → `{job_id, spec_hash, waited}`；
