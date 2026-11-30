@@ -26,6 +26,16 @@
 - **B6 配置 CAS**：覆写写口的写后读回验证 + 重试（多进程写不同键不再互相覆盖）。
 - 仍开放（不在本轮范围）：§3.1 的 A2/A5/A7、§3.2 的 B5/B8、§6 的 P2 生态线。
 
+### 实施状态（2026-11-29 追加：B5 状态后端接线闭环）
+
+- 默认构造不再先把空路径补成 SQLite：`LOOM_DATABASE_URL` 现可统一驱动
+  TaskQueue、RunStore、DeliveryLedger、CostTracker、QualityFeedback；显式路径仍优先。
+- `RunHandle` 的交付账本回落与 `run_metrics` 的成本/质量读口也走后端工厂，
+  不再硬编码 SQLite；SQLite“查不存在运行不建库”的边界保留。
+- 新增仅设环境变量的真实 PG 写读一体判据；本机独立临时 PG 库实测
+  `tests/test_state_backend.py` 38 passed，测完已删临时库。
+- 边界未扩大：消息总线与 JSONL 审计仍是本地文件，多实例 admin 仍不在本批范围。
+
 ---
 
 ## 0. 一句话结论
@@ -127,7 +137,7 @@
 | B2 | **租户泄漏** | `/api/dashboard` 不按 principal；`/api/agents`、`/api/logs`、`/api/quality/feedback`、`/api/alerts` 同样未隔离 | 统一 principal 作用域中间层；补"双 token 互不可见"的真 HTTP 判据（沿用 `test_identity_tokens.py` 口径） |
 | B3 | **审批不持久** | `pipeline.py:628-632` | 见 A1；与 RunStore 一起做 |
 | B4 | **cron 无租约** | `triggers.py:226-255` | 复用队列租约语义（lease_owner/lease_until），两进程只允许一个触发者 |
-| B5 | **"状态后端可切"言过其实** | 仅队列可 PG | 二选一：把 approvals/artifacts/events 至少迁到 RunStore 双后端，或把文档口径收窄为"队列可切" |
+| B5 | **"状态后端可切"言过其实** | 复核时仅队列可 PG | ✅ **2026-11-29 完成**：队列、RunStore、deliveries/cost/quality 的默认构造与读侧统一由 `LOOM_DATABASE_URL` 驱动，显式路径优先；真实 PG 环境变量写读一体判据通过。剩余边界：消息总线与 JSONL 审计仍为本地文件，多实例 admin 未包含在本批 |
 | B6 | **配置 RMW 无 CAS** | `config.py:246-263` | revision 乐观锁：写回冲突即重读重试并如实报版本冲突 |
 | B7 | **四源运行态** | 内存任务 / task_queue / checkpoint / deliveries 各自为政 | 见 §5.1 单一 RunStore + EventLog |
 | B8 | **两套执行引擎、两套结果形状、两条配置路径** | `run` vs `run_plan`；`AgentResult` 零使用；`--config` 只进 legacy 路径 | ✅ **2026-10-27 完成**：`run()` 委托给 `run_plan()` 统一引擎；配置入口收敛（YAML 优先、legacy config 兜底）；死代码已移除（`_run_dag_parallel`/`_emit_task_events`/`_finalize_task_queue`）；legacy 路径现在写真实 RunStore 投影 |
@@ -275,7 +285,7 @@
 
 ### P2（4–6 周）：生态与规模
 11. pack 重整 + `pack new` 模板 + 2–3 个真实第三方插件。
-12. PG 覆盖 RunStore/artifacts/events；多实例 admin。
+12. PG 覆盖 RunStore/artifacts/events；多实例 admin。—— **2026-11-29 B5 闭环**：PG 覆盖已扩展到队列、RunStore、deliveries/cost/quality 及对应读口；消息总线与 JSONL 审计仍为本地文件，多实例 admin 仍开放。
 13. 浏览器冒烟（可选 extra）与英文文档；示例库（每个 pack 一份输入/输出样例）。
 
 ---
