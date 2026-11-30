@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-30，能力面 HTTP 端点 + JS SDK）
+
+- **`POST /api/capability/document`**：DocumentSpec → `{job_id, spec_hash, waited}`；
+  与进程内 `submit_spec` 同一校验/路由/渲染；规格错误 400（`invalid_document_spec`
+  + fields 可定位），pipeline 声明类型化输入 400（`capability_rejected`）；
+  OpenAPI 收录；owner 取当前 principal。
+- **JS SDK `submitCapability(spec, {wait})`**：零依赖客户端调同一端点；
+  `sdk/js` 套件加 fetchImpl 注入判据（URL/body 逐字节断言）。
+- 判据：`tests/test_capability_endpoint.py` 3 条真 HTTP（成功 / 400 fields /
+  类型化拒绝）+ JS 套件 1 条；mypy/ruff 全绿。
+
 ### Added（2026-11-30，能力契约第三刀：提交入口）
 
 - **`loom_core/capability_submit.py`**：`submit_spec(orch, raw_spec, *, owner,

@@ -32,6 +32,23 @@ test("fromEnv reads the standard runtime configuration", async () => {
   assert.equal(seen[0].init.headers.Authorization, "Bearer fake-test-token");
 });
 
+test("submitCapability posts the spec to the capability endpoint", async () => {
+  const calls = [];
+  const client = createLoomClient({
+    baseUrl: "http://127.0.0.1:8910",
+    token: "fake-test-token",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return response(200, { job_id: "t-1", spec_hash: "sha256:abc", waited: false });
+    },
+  });
+  const spec = { schema_version: 1, type: "report", topic: "主题" };
+  const res = await client.submitCapability(spec);
+  assert.equal(calls[0].url, "http://127.0.0.1:8910/api/capability/document");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { spec, wait: false });
+  assert.equal(res.job_id, "t-1");
+});
+
 test("generate returns the done output with one submit", async () => {
   const calls = [];
   const client = createLoomClient({

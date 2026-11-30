@@ -561,6 +561,15 @@ def _ops_paths() -> dict:
                               "503": {"description": "账本读不动"}},
             },
         },
+        "/api/capability/document": {
+            "post": {
+                "summary": "能力面提交：DocumentSpec → job_id（薄入口；v1 只支持自由文本 pipeline）",
+                "requestBody": {"required": True, "content": {"application/json": {
+                    "schema": {"type": "object", "required": ["spec"]}}}},
+                "responses": {"200": {"description": "job_id + spec_hash"},
+                              "400": {"description": "规格校验失败（fields 可定位）或 pipeline 声明了类型化输入"}},
+            },
+        },
         "/api/locks": {
             "get": {
                 "summary": "锁巡检。scope=current files：比的是当前 YAML 与当前锁，"
