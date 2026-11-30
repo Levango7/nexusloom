@@ -110,6 +110,9 @@ Modulo 等已有 MCP 工具面的系统无需改成函数 SDK：
 
 - stdio：`python run.py --mcp`
 - Streamable HTTP：`POST /mcp`
+- **工具面 profile**（`LOOM_MCP_PROFILE`）：`full`（缺省，9 工具）/
+  `ability`（2 个：generate_document、get_task）/ `ops`（其余 7 个）。
+  挂件宿主建议 `ability`——运维面工具不给宿主 agent；非法值回落 `full`。
 
 MCP 同样提供 9 个工具：generate_document、run_workflow、get_task、list_tasks、list_pipelines、get_pipeline_info、approve_task、reject_task、resume_task。查询工具带 `readOnlyHint=true`，写/控制工具仍由宿主执行危险确认。
 

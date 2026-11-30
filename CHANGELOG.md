@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-29，MCP 工具面 profile）
+
+- **`LOOM_MCP_PROFILE=full|ability|ops`**：ability 只暴露能力面 2 工具
+  （`generate_document`/`get_task`），ops 暴露其余 7 个，缺省 full（现状不变）。
+  `tools/list` 按 profile 过滤，`tools/call` 对非当前 profile 的工具返回
+  -32602 Unknown tool——挂件宿主只看到能力面，运维面不暴露给宿主 agent。
+- 判据 `tests/test_mcp_profiles.py` 6 条（默认 full、ability/ops 集合、
+  非法值回落、跨 profile 调用拒绝）；mypy 94 源文件、ruff 全绿。
+
 ### Added（2026-11-29，能力契约第二刀：DocumentResult 投影）
 
 - **`loom_core/capability_result.py`**：`project_result(raw_spec, task, *,
