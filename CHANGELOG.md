@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-12-01，能力面结果取回端点（A 方案））
+
+- **`GET /api/capability/document/{job_id}`**：读回提交时落盘的 spec（A 方案，
+  用户拍板）并对任务 + 交付账本做 `project_result` 投影，返回 DocumentResult
+  JSON（artifacts / sources_used / checks / uncertainties / errors 全带）；
+  spec 缺失或任务不可见均 404（越权与不存在同答案）；`result_to_dict` 由
+  dataclasses 序列化。
+- `GET /tasks` 快照构造抽成 `_task_payload`（与结果端点共用一份，不各写一份）。
+- 判据 `tests/test_capability_result_endpoint.py` 2 条（提交→投影字段与
+  spec_hash 一致 / 未知 job 404）；mypy 95、ruff、test_admin_api 全族回归绿。
+
 ### Added（2026-12-01，能力面离线端到端冒烟）
 
 - **真链路闭环**：`tests/test_capability_e2e_offline.py`——HTTP `POST /api/capability/document`

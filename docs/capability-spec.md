@@ -104,6 +104,11 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 - `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
 - HTTP 形态：`POST /api/capability/document`（body `{spec, wait}`）→
   `{job_id, spec_hash, waited}`；JS SDK `submitCapability` 是它的零依赖客户端。
+- 结果取回（A 方案，2026-12-01 拍板）：提交时 spec 落盘到
+  `state_root()/capability/<job_id>.json`；`GET /api/capability/document/{job_id}`
+  读回 spec 并对任务 + 交付账本投影，返回 `DocumentResult` JSON。spec 文件缺失
+  或任务不可见均 404（越权与不存在同答案）。spec 文件不纳入 v1 自动 GC，
+  随状态目录管理。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

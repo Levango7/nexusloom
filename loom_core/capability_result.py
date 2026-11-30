@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from .capability import DocumentSpec, parse_spec, spec_hash
@@ -218,6 +218,11 @@ def _map_status(task: dict[str, Any]) -> tuple[str, tuple[ResultError, ...]]:
     if raw == "paused" and task.get("awaiting_approval"):
         return "approval_required", ()
     raise ValueError(f"未终态不可投影：status={raw or '空'}")
+
+
+def result_to_dict(result: DocumentResult) -> dict[str, Any]:
+    """能力面 JSON 形态（dataclasses → dict；字段名即契约拼写）。"""
+    return asdict(result)
 
 
 def project_result(
