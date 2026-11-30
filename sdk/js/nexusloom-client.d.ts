@@ -60,6 +60,11 @@ export class LoomClient {
   status(taskId: string): Promise<LoomTaskSnapshot>;
   wait(taskId: string, options?: { timeout?: number; pollInterval?: number }): Promise<LoomTaskSnapshot>;
   generate(options?: LoomGenerateOptions): Promise<LoomTaskSnapshot>;
+  submitCapability(spec: Record<string, unknown>, options?: { wait?: boolean }): Promise<{
+    job_id: string;
+    spec_hash: string;
+    waited: boolean;
+  }>;
   artifacts(taskId: string): Promise<Array<Record<string, unknown>>>;
   cancel(taskId: string): Promise<Record<string, unknown>>;
   pause(taskId: string): Promise<Record<string, unknown>>;

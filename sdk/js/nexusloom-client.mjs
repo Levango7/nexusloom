@@ -91,6 +91,10 @@ export class LoomClient {
     return this._request("POST", "/api/tasks", body);
   }
 
+  submitCapability(spec, { wait = false } = {}) {
+    return this._request("POST", "/api/capability/document", { spec, wait });
+  }
+
   runWorkflow(pipeline, inputs, { wait = false, output } = {}) {
     const body = { inputs };
     if (wait) body.wait = true;

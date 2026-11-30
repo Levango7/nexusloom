@@ -102,6 +102,8 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 - v1 只支持自由文本入口：pipeline 声明了类型化 inputs 时显式拒绝（适配层不在
   本模块做）；输入文档由 `spec_to_query` 确定性渲染（topic 首行，受众/约束/源分节）。
 - `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
+- HTTP 形态：`POST /api/capability/document`（body `{spec, wait}`）→
+  `{job_id, spec_hash, waited}`；JS SDK `submitCapability` 是它的零依赖客户端。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

@@ -1051,6 +1051,9 @@ class AdminHandler(BaseHTTPRequestHandler):
             if self.path == "/mcp":
                 self._handle_mcp(body)
                 return
+            if self.path == "/api/capability/document":
+                self._handle_capability_document(body)
+                return
             if self.path == "/api/tasks":
                 self._handle_submit_task(body)
                 return
@@ -1806,6 +1809,38 @@ class AdminHandler(BaseHTTPRequestHandler):
         schema = declaration(plan)
         self._json({"pipeline": resolved, "declared": bool(schema),
                     "inputs": schema})
+
+    def _handle_capability_document(self, body: bytes):
+        """`POST /api/capability/document`：DocumentSpec → job_id（能力面薄入口）。
+
+        与进程内 submit_spec 同一校验/路由/渲染；owner 取当前 principal。
+        available_formats 不在此注入（loom_core 不 import loom_doc）：格式可用性
+        由引擎侧渲染时如实失败，入口不猜。
+        """
+        if not self.orch:
+            return self._json({"error": "orchestrator not set"}, 500)
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except ValueError:
+            return self._json({"error": CANONICAL_INVALID_JSON}, 400)
+        if not isinstance(payload, dict):
+            return self._json({"error": "body 必须是 JSON 对象"}, 400)
+        wait = bool(payload.get("wait", False))
+        from .capability import SpecValidationError, spec_hash
+        from .capability_submit import submit_spec
+
+        try:
+            job_id = submit_spec(self.orch, payload.get("spec"),
+                                 owner=self._principal().id, wait=wait)
+        except SpecValidationError as e:
+            return self._json(e.to_dict(), 400)
+        except ValueError as e:
+            return self._json({"error": str(e), "code": "capability_rejected"}, 400)
+        except Exception as e:
+            _logger.exception("[AdminAPI] capability submit failed: %s", e)
+            return self._json({"error": "capability submit failed"}, 500)
+        self._json({"job_id": job_id, "spec_hash": spec_hash(payload.get("spec")),
+                    "waited": wait})
 
     def _launch_from_doc(self, plan, input_text: str, *, wait: bool, echo: dict):
         """共享提交尾（Admin 侧）：临时输入文件 → run_plan(owner=principal) → 收尾。
