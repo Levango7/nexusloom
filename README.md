@@ -1182,10 +1182,10 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4127 个测试口径（collected−skipped）**（`4127 passed, 25 skipped, 6 deselected`，2026-11-30 按 +99 条
+**4128 个测试口径（collected−skipped）**（`4128 passed, 25 skipped, 6 deselected`，2026-12-01 按 +100 条
 （封装批 SDK 8 条 + 重定向凭证剥离 2 条 + GET 幂等重试 4 条 + 能力契约 DocumentSpec 52 条
-+ DocumentResult 投影 13 条 + MCP 工具面 profile 6 条 + 能力面提交入口 8 条 + HTTP 端点 3 条）
-自 4028 同 skipped 集推为；当前收集 4152（Linux 预算内）；
++ DocumentResult 投影 13 条 + MCP 工具面 profile 6 条 + 能力面提交入口 8 条 + HTTP 端点 3 条
++ 离线端到端冒烟 1 条）自 4028 同 skipped 集推为；当前收集 4153（Linux 预算内）；
 2026-11-29 按 +6 条
 （shutdown 等待/超时、同名任务线程登记、finalize 异常清账、线程启动失败回滚、checkpoint 清理并发消失）自 4022 同 skipped 集推为；当前收集 4059；
 2026-11-28 按 +14 条
