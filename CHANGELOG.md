@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added（2026-11-29，能力契约第二刀：DocumentResult 投影）
+
+- **`loom_core/capability_result.py`**：`project_result(raw_spec, task, *,
+  delivery=None, sources_used=None) -> DocumentResult`——把一次运行的可确定
+  事实投影成能力面结果：状态映射（done/failed→failed/approval_required，
+  未终态拒绝）、交付物清单（只投 `deliverable`，缺则按 `output_path` 补）、
+  正文约束检查（length 的 words/chars/sections、must_cover/must_avoid 子串）、
+  deadline 对比、`spec_hash` 与提交侧同算法重算。
+- **不投影的（引擎未记录，不猜）**：`sources_used` v1 恒空（编排层可注入）、
+  质量分；无正文时约束检查记 `warn` + `low_confidence` 不确定性，不冒充通过。
+- 判据 `tests/test_capability_result.py` 13 条全绿（verdict 三分支、
+  approval_required、cancelled 语义、deadline、artifacts 回退、指纹一致）；
+  mypy 94 源文件、ruff 全绿。
+
 ### Added（2026-11-29，能力契约 DocumentSpec v1）
 
 - **能力面窄契约**：`loom_core/capability.py` 新增 `DocumentSpec` 字段定义与
