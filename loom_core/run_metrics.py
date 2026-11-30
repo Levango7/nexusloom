@@ -13,12 +13,13 @@
 两者都是**独立持久化**的，所以补账路径也能补回真值（与交付账本只存指纹不同）。
 
 读侧**不碰进程级单例**：`get_cost_tracker()` / `get_quality_feedback()` 把
-store 绑定在「进程里第一次调用」时的 `LOOM_STATE_DIR` 上。测试常把该环境变量
+store 绑定在「进程里第一次调用」时的状态目录/后端上。测试常把 `LOOM_STATE_DIR`
 指到 pytest tmp_path 再真跑流水线，tmp 目录随 pytest 清退后单例就冻死在一条
 不存在的路上，此后任何 `record()`/读取都报 `unable to open database file`
-（#120 CI 实证）。这里每次调用按**当前**环境变量的规范路径短构造
-`CostTracker`/`QualityFeedback`、读完即 `close()`：读到的永远是当前状态目录
-里的真值，与单例谁先出生、何时 reset 无关；生产路径上 env 稳定时两者同文件。
+（#120 CI 实证）。这里每次调用按**当前**环境变量的选择短构造
+`CostTracker`/`QualityFeedback` 并读完即 `close()`：SQLite 读当前状态目录里的
+真值，Postgres 读当前 `LOOM_DATABASE_URL` 指向的库，与单例谁先出生、何时
+reset 无关；生产路径上环境稳定时两者同库。
 
 任一来源不可用（库坏了、还没建、目录没了）⇒ 该项返回 0.0 并记 warning，
 **绝不让一次收尾因为指标读不到而失败**。
@@ -28,14 +29,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from . import state_paths
-
 logger = logging.getLogger(__name__)
 
 
 def _cost_of(task_id: str) -> float:
     from .cost_tracker import CostTracker
-    tracker = CostTracker(db_path=state_paths.store_path("cost.db"))
+    tracker = CostTracker()
     try:
         data: dict[str, Any] = tracker.stats_by_task(task_id)
     finally:
@@ -45,7 +44,7 @@ def _cost_of(task_id: str) -> float:
 
 def _quality_of(task_id: str) -> float:
     from .quality_feedback import QualityFeedback
-    feedback = QualityFeedback(db_path=state_paths.store_path("quality.db"))
+    feedback = QualityFeedback()
     try:
         score = feedback.overall_for(task_id)
     finally:

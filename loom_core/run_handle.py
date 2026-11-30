@@ -13,11 +13,12 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import time
 from contextlib import nullcontext
 from typing import Any
 
+from .db_backend import is_postgres_dsn
+from .envs import read as _env_read
 from .pipeline import TaskStatus
 
 #: 这些状态不会再自己变化，`wait()` 到此为止。PAUSED 算终态是因为它可能停在
@@ -269,12 +270,18 @@ class RunHandle:
         from . import state_paths
         from .deliveries import DeliveryLedger
 
-        db = state_paths.store_path("deliveries.db")
-        if not Path(db).exists():
-            return None
+        dsn = (_env_read("DATABASE_URL") or "").strip()
+        if not is_postgres_dsn(dsn):
+            db = dsn or state_paths.store_path("deliveries.db")
+            if not Path(db).exists():
+                return None
         try:
-            return DeliveryLedger(db_path=str(db)).get(self._task_id)
-        except (OSError, sqlite3.Error):
+            ledger = DeliveryLedger()
+            try:
+                return ledger.get(self._task_id)
+            finally:
+                ledger._pool.close()
+        except Exception:  # noqa: BLE001 —— 读口坏掉只降级，不把接口请求打 500
             # 读不动账本 ≠ 没有产物；但也不该把整条接口请求打飞。给 None 让
             # 调用方退回"只有状态"的降级形态（status() 仍走持久队列）。
             return None

@@ -25,7 +25,6 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from . import state_paths
 from .db_backend import resolve_backend
 
 logger = logging.getLogger(__name__)
@@ -107,8 +106,7 @@ class CostTracker:
     """LLM 成本追踪器（双方言持久化，pool 管理并发）"""
 
     def __init__(self, db_path: str = ""):
-        self._db_path = db_path or state_paths.store_path("cost.db")
-        self._pool = resolve_backend(self._db_path, "cost.db",
+        self._pool = resolve_backend(db_path, "cost.db",
                                     schema_init=self._ensure_schema)
         self._lock = threading.Lock()
         self._budget: float = 0  # 0 = 无限制

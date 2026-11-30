@@ -19,7 +19,6 @@ from typing import Any, cast
 from artesian.fast_json import dumps as _fast_dumps
 from artesian.fast_json import loads as _fast_loads
 
-from . import state_paths
 from .db_backend import resolve_backend
 from .run_store import TERMINAL_STATUSES
 
@@ -61,8 +60,7 @@ class DeliveryLedger:
     """交付账本（SQLite/Postgres 双方言）。写入失败由调用方决定是否致命——钩子侧永远只警告。"""
 
     def __init__(self, db_path: str = ""):
-        self._db_path = db_path or state_paths.store_path("deliveries.db")
-        self._pool = resolve_backend(self._db_path, "deliveries.db")
+        self._pool = resolve_backend(db_path, "deliveries.db")
         self._init_db()
 
     def _conn(self):
