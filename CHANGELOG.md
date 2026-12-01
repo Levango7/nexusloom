@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed（2026-12-01，reconcile 只读指纹 flaky）
+
+- `tests/test_reconcile_report.py::_snapshot`：`-wal`/`-shm` 不再进文件指纹——
+  它们是 SQLite 连接生命周期的物理产物（CI 实测 before 无、after 多出四个，
+  同提交重跑即绿），逻辑写由主库字节哈希 + 全表 dump 双通道覆盖。目标用例
+  连跑 3 次稳定。
+
 ### Added（2026-12-01，能力面结果取回端点（A 方案））
 
 - **`GET /api/capability/document/{job_id}`**：读回提交时落盘的 spec（A 方案，
