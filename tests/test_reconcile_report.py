@@ -126,8 +126,9 @@ def _snapshot(state_dir):
     「是否写业务数据」无关；CI 实测踩过——未归一时 before 取到「数据全在
     -wal、主库空壳」、after 取到「checkpoint 已并入」，字节级误报红。
     before/after 对称执行同一归一，主库字节哈希才有可比性。
-    -wal/-shm 是 SQLite 自己的中间态文件，内容字节不可复现，只记名与大小；
-    主库 .db 的字节哈希 + 全表 dump 双通道，任何逻辑写都无处遁形。
+    `-wal`/`-shm` 是 SQLite 连接生命周期的物理产物（何时创建/删除不可复现，
+    CI 实测过 before 没有、after 多出四个），**不进指纹**——逻辑写由主库
+    字节哈希 + 全表 dump 双通道覆盖，不需要拿物理文件的存在性当判据。
     SQL 全字面量（表名写死），不拼标识符。
     """
     for name in ("tasks.db", "runs.db"):
@@ -139,8 +140,12 @@ def _snapshot(state_dir):
             conn.close()
     files = {}
     for p in sorted(state_dir.rglob("*")):
-        if p.is_file():
-            files[str(p.relative_to(state_dir))] = p.stat().st_size
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(state_dir))
+        if rel.endswith("-wal") or rel.endswith("-shm"):
+            continue
+        files[rel] = p.stat().st_size
     hashes = {}
     for name in ("tasks.db", "runs.db"):
         db = state_dir / name
