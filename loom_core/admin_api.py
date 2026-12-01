@@ -967,6 +967,9 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._handle_approvals()
             elif self.path.split("?", 1)[0] == "/api/deliveries":
                 self._handle_deliveries()
+            elif self.path.startswith("/api/capability/document/"):
+                job_id = self.path.split("/api/capability/document/", 1)[1].split("?", 1)[0].split("/")[0]
+                self._handle_capability_result(job_id)
             elif self.path.startswith("/api/deliveries/"):
                 rest = self.path.split("/api/deliveries/", 1)[1].split("?", 1)[0]
                 if rest.endswith("/download"):
@@ -1220,17 +1223,16 @@ class AdminHandler(BaseHTTPRequestHandler):
         ]
         self._json({"tasks": tasks_data, "count": len(tasks_data)})
 
-    def _handle_get_task(self, task_id: str):
-        if not self.orch:
-            return self._json({"error": "orchestrator not set"}, 500)
-        task = self._scoped_task(task_id)
-        if not task:
-            # 内存只是缓存：淘汰后仍从 RunStore 投影答（越权同样 404）
-            return self._get_task_from_projection(task_id)
+    def _task_payload(self, task) -> dict:
+        """单任务快照（GET /tasks 与能力面结果端点共用同一构造，不各写一份）。
+
+        字段来源与原 _handle_get_task 逐键一致：result/output_path/output_content/
+        DAG/审批/产物清单；缺的键给空结构而不是省略，前端分支只写一次。
+        """
         result = dict(getattr(task, "result", {}))
         # 交付物由声明 WRITES_OUTPUT 的节点挂在任务上，接口层不再猜节点名
         output_path_found, output_content = task_output(task)
-        self._json({
+        return {
             "id": task.id,
             "status": task.status.value if hasattr(task.status, "value") else str(task.status),
             "pipeline": task.pipeline_name,
@@ -1253,8 +1255,18 @@ class AdminHandler(BaseHTTPRequestHandler):
             "approvals": list(getattr(task, "approvals", None) or []),
             # 产物清单（RunHandle.artifacts）：作用域已在上一步 _scoped_task 判过 404，
             # 这里读的是同一个已授权任务对象
-            "artifacts": self.orch.run_handle(task_id).artifacts(),
-        })
+            "artifacts": self.orch.run_handle(task.id).artifacts(),
+        }
+
+    def _handle_get_task(self, task_id: str):
+        """`GET /tasks/<id>`：单任务详情（快照构造见 _task_payload）。"""
+        if not self.orch:
+            return self._json({"error": "orchestrator not set"}, 500)
+        task = self._scoped_task(task_id)
+        if not task:
+            # 内存只是缓存：淘汰后仍从 RunStore 投影答（越权同样 404）
+            return self._get_task_from_projection(task_id)
+        self._json(self._task_payload(task))
 
     def _get_task_from_projection(self, task_id: str):
         """内存里没有（被淘汰 / 别的进程跑完）时，从 RunStore 投影给出可读事实。
@@ -1839,8 +1851,67 @@ class AdminHandler(BaseHTTPRequestHandler):
         except Exception as e:
             _logger.exception("[AdminAPI] capability submit failed: %s", e)
             return self._json({"error": "capability submit failed"}, 500)
+        self._store_capability_spec(job_id, payload.get("spec"))
         self._json({"job_id": job_id, "spec_hash": spec_hash(payload.get("spec")),
                     "waited": wait})
+
+    def _capability_spec_path(self, job_id: str) -> Path:
+        """能力面 spec 落盘路径：state_root()/capability/<job_id>.json（A 方案）。"""
+        from .state_paths import state_root
+
+        return state_root() / "capability" / f"{job_id}.json"
+
+    def _store_capability_spec(self, job_id: str, spec: Any) -> None:
+        """提交时把原始 spec 落盘，结果端点据此重算投影。
+
+        落盘失败不阻断提交（响应仍成功）；结果端点会 404——可感知退化，不静默。
+        """
+        path = self._capability_spec_path(job_id)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        except OSError as e:
+            _logger.warning("[AdminAPI] capability spec 落盘失败 %s: %s", job_id, e)
+
+    def _handle_capability_result(self, job_id: str):
+        """`GET /api/capability/document/<job_id>`：读回 spec 并投影结果。
+
+        spec 不存在（非能力面提交/已清理）与任务不可见都按 404 处理——
+        与交付明细同口径：越权与不存在给同一个答案。
+        """
+        if not self.orch:
+            return self._json({"error": "orchestrator not set"}, 500)
+        if not _validate_task_id(job_id):
+            return self._json({"error": "invalid job id"}, 400)
+        from .capability_result import project_result, result_to_dict
+
+        try:
+            raw_spec = json.loads(
+                self._capability_spec_path(job_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return self._json({"error": "capability spec not found（不是能力面提交的 job，或已清理）"}, 404)
+        task = self._scoped_task(job_id)
+        if not task:
+            return self._json({"error": "job not found"}, 404)
+        delivery = None
+        try:
+            from .deliveries import DeliveryLedger
+
+            rec = DeliveryLedger().get(job_id)
+            if isinstance(rec, dict):
+                delivery = {
+                    "duration_sec": rec.get("duration_sec"),
+                    "output_sha256": rec.get("output_sha256"),
+                    "output_bytes": rec.get("output_bytes"),
+                }
+        except Exception as e:  # noqa: BLE001
+            _logger.warning("[AdminAPI] capability delivery 读取失败 %s: %s", job_id, e)
+        try:
+            result = project_result(raw_spec, self._task_payload(task), delivery=delivery)
+        except Exception as e:  # noqa: BLE001
+            _logger.warning("[AdminAPI] capability 投影失败 %s: %s", job_id, e)
+            return self._json({"error": "projection failed"}, 500)
+        self._json(result_to_dict(result))
 
     def _launch_from_doc(self, plan, input_text: str, *, wait: bool, echo: dict):
         """共享提交尾（Admin 侧）：临时输入文件 → run_plan(owner=principal) → 收尾。
