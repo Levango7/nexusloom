@@ -1,9 +1,9 @@
-# @nexusloom/client
+# nexusloom-client
 
 零依赖的 nexusloom 嵌入 SDK，支持 Node.js 与浏览器，含 TypeScript 声明。
 
 ```js
-import { createLoomClientFromEnv } from "@nexusloom/client";
+import { createLoomClientFromEnv } from "nexusloom-client";
 
 const client = createLoomClientFromEnv(process.env);
 const result = await client.generate({

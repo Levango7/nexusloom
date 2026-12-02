@@ -1,5 +1,5 @@
 {
-  "name": "@nexusloom/client",
+  "name": "nexusloom-client",
   "version": "0.1.0",
   "description": "Zero-dependency nexusloom embedding SDK for Node.js and browsers",
   "type": "module",
