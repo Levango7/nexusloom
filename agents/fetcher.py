@@ -23,6 +23,7 @@ from urllib.parse import urljoin, urlparse
 from artesian import selectolax_compat
 from artesian.url_guard import validate_public_http_url
 from loom_core.base_agent import AgentStatus, BaseAgent, Message
+from loom_core.capability_submit import parse_spec_json
 
 # Async I/O 支持（可选）
 try:
@@ -329,13 +330,39 @@ class FetcherAgent(BaseAgent):
                       f" | Firecrawl: {'启用' if self._firecrawl.is_available() else '未配置'}"
                       f" | UA池: {len(self._ua_pool)} | 重试: {self._retry}")
 
+    @staticmethod
+    def _spec_url_sources(payload: dict) -> list[dict]:
+        """从输入文档尾部的 LOOM_SPEC_JSON 取调用方提供的 url 源。
+
+        返回可并入下载队列的 result 字典（url/title）；无则 []。
+        """
+        input_file = payload.get("input_file", "")
+        if not input_file or not os.path.exists(input_file):
+            return []
+        try:
+            with open(input_file, encoding="utf-8") as f:
+                spec = parse_spec_json(f.read())
+        except Exception:
+            return []
+        out: list[dict] = []
+        for source in spec.get("sources") or []:
+            if isinstance(source, dict) and source.get("kind") == "url":
+                ref = source.get("ref")
+                if isinstance(ref, str) and ref.strip():
+                    out.append({
+                        "url": ref.strip(),
+                        "title": f"资料 {source.get('id') or len(out) + 1}",
+                    })
+        return out
+
     def handle(self, msg: Message) -> dict | None:
         """处理搜索结果，下载文章内容"""
         self.report(AgentStatus.RUNNING, "开始获取文章内容...")
         payload = msg.payload
         task_id = payload.get("task_id", "")
         query = payload.get("query", payload.get("queries", [""])[0] if payload.get("queries") else "")
-        results = payload.get("results", [])
+        # 调用方提供的 url 源优先于检索结果（能力面接地）
+        results = self._spec_url_sources(payload) + list(payload.get("results", []))
         max_downloads = payload.get("max_downloads", MAX_DOWNLOADS)
 
         if not results:
@@ -393,7 +420,8 @@ class FetcherAgent(BaseAgent):
         payload = msg.payload
         task_id = payload.get("task_id", "")
         query = payload.get("query", payload.get("queries", [""])[0] if payload.get("queries") else "")
-        results = payload.get("results", [])
+        # 调用方提供的 url 源优先于检索结果（能力面接地）
+        results = self._spec_url_sources(payload) + list(payload.get("results", []))
         max_downloads = payload.get("max_downloads", MAX_DOWNLOADS)
 
         if not results:
