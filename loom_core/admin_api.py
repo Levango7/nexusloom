@@ -1884,6 +1884,7 @@ class AdminHandler(BaseHTTPRequestHandler):
         if not _validate_task_id(job_id):
             return self._json({"error": "invalid job id"}, 400)
         from .capability_result import project_result, result_to_dict
+        from .capability_submit import _allowed_source_roots
 
         try:
             raw_spec = json.loads(
@@ -1907,7 +1908,9 @@ class AdminHandler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             _logger.warning("[AdminAPI] capability delivery 读取失败 %s: %s", job_id, e)
         try:
-            result = project_result(raw_spec, self._task_payload(task), delivery=delivery)
+            result = project_result(
+                raw_spec, self._task_payload(task), delivery=delivery,
+                allowed_source_roots=_allowed_source_roots(self.orch))
         except Exception as e:  # noqa: BLE001
             _logger.warning("[AdminAPI] capability 投影失败 %s: %s", job_id, e)
             return self._json({"error": "projection failed"}, 500)

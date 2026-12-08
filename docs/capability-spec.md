@@ -90,8 +90,10 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   `approval_required` → `pass_with_warnings`（约束未裁决）；`failed` → `fail`。
 - **artifacts** 只投影落盘交付物（`kind=deliverable`，缺则按 `output_path` 补）；
   节点级 artifact 属运行时内部，不进能力结果。
-- **sources_used 在 v1 恒空**：引擎未按源归因，不猜；知晓归因的编排层可通过
-  `project_result(sources_used=...)` 注入。
+- **sources_used**：能力面把 `text`/`file`/`url` 源路由进生成路径
+  （text 内联、file 落盘读取、url 交 fetcher 直取），投影据 spec 列出这些源；
+  `kb` 源尚未接入生成路径，不列入。逐源内容级归因（哪段文字来自哪条源）
+  留待后续版本；显式注入 `sources_used` 仍优先。
 - **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
 
 ## 3.5 提交语义（`capability_submit.submit_spec`，2026-11-30 第三刀）
@@ -109,6 +111,14 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   读回 spec 并对任务 + 交付账本投影，返回 `DocumentResult` JSON。spec 文件缺失
   或任务不可见均 404（越权与不存在同答案）。spec 文件不纳入 v1 自动 GC，
   随状态目录管理。
+- 生成导向（2026-12-08）：提交渲染的输入文档尾部追加一行
+  `# LOOM_SPEC_JSON: <json>` 机器可读注释，携带完整规格
+  （`type`→`prompt_profile`、受众、约束、text/file 源内联内容或落盘路径）。
+  writer 解析后按 `prompt_profile` 选模板（`TYPE_PROMPT_PROFILES`），
+  把受众/篇幅/必含/禁含作为生成指令注入 system prompt，并优先以
+  调用方 text/file 资料接地；fetcher 直取 url 源。该注释行以 `#` 开头，
+  引擎检索词提取跳过之。`TYPE_PROMPT_PROFILES` 为 type→prompt profile
+  映射，缺省 `generic-tech`。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

@@ -1,7 +1,9 @@
 """DocumentResult 投影判据（能力契约第二批）。
 
 只投影「确定可得」的字段：正文检查（确定性）、交付物清单、状态映射、指纹。
-源使用未归因（引擎未按源记录）⇒ sources_used 默认空，可注入。
+源归因（2026-12-08）：能力面把 text/file/url 源路由进流水线，
+投影据 spec 列出这些源；kb 源尚未接入生成路径，不列入。
+显式注入 sources_used 仍优先。
 """
 from __future__ import annotations
 
@@ -93,12 +95,25 @@ def test_deadline_exceeded_is_fail():
     assert any(c.name == "deadline" and c.result == "fail" for c in res.checks)
 
 
-def test_sources_used_defaults_empty_and_passthrough():
-    res = project_result(spec(sources=[{"kind": "text", "ref": "材料"}]), task())
-    assert res.sources_used == ()
-    res2 = project_result(spec(), task(),
+def test_sources_used_routes_text_file_url_and_skips_kb(tmp_path):
+    root = tmp_path
+    (root / "a.md").write_text("资料", encoding="utf-8")
+    res = project_result(spec(sources=[
+        {"kind": "text", "ref": "材料"},
+        {"kind": "file", "ref": "a.md", "id": "f1"},
+        {"kind": "url", "ref": "https://example.com/x", "id": "u1"},
+        {"kind": "kb", "ref": "知识库查询", "id": "k1"},
+    ]), task(), allowed_source_roots=[root])
+    kinds = {row.kind for row in res.sources_used}
+    assert kinds == {"text", "file", "url"}
+    ids = {row.source_id for row in res.sources_used}
+    assert "f1" in ids and "u1" in ids and "k1" not in ids
+
+
+def test_sources_used_explicit_injection_wins():
+    res = project_result(spec(sources=[{"kind": "text", "ref": "材料"}]), task(),
                           sources_used=[{"source_id": "s1", "kind": "text", "ref": "材料"}])
-    assert res2.sources_used[0].source_id == "s1"
+    assert res.sources_used[0].source_id == "s1"
 
 
 def test_artifacts_fall_back_to_output_path():

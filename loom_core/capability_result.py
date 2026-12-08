@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from .capability import DocumentSpec, parse_spec, spec_hash
@@ -231,16 +232,18 @@ def project_result(
     *,
     delivery: dict[str, Any] | None = None,
     sources_used: Sequence[dict[str, Any]] | None = None,
+    allowed_source_roots: Sequence[Path] | None = None,
 ) -> DocumentResult:
     """把一次运行的可确定事实投影成能力面结果。
 
     `raw_spec` 是提交时的原始 spec（dict）：投影会重新校验并重算 spec_hash，
     与提交侧共用同一算法。`delivery` 提供 output_sha256/output_bytes/duration_sec
     这些运行账本字段；`sources_used` 由知晓源归因的编排层注入（引擎不记则不猜）。
+    `allowed_source_roots` 用于 file 源 containment 复验（与提交侧同口径）。
     """
     if not isinstance(task, dict):
         raise ValueError("task 载荷必须是对象")
-    spec = parse_spec(raw_spec)
+    spec = parse_spec(raw_spec, allowed_source_roots=allowed_source_roots)
     status, errors = _map_status(task)
 
     text = str(task.get("output_content") or "")
@@ -280,6 +283,18 @@ def project_result(
             for row in sources_used
             if isinstance(row, dict)
         )
+    else:
+        # v1 源归因：能力面把 text/file/url 源路由进流水线（接地/直取），
+        # kb 源尚未接入生成路径，故不列入。逐源内容级归因留待后续版本。
+        rows = tuple(
+            SourceUsed(
+                source_id=str(source.id or f"s{i + 1}"),
+                kind=str(source.kind or ""),
+                ref=str(source.ref or ""),
+            )
+            for i, source in enumerate(spec.sources)
+            if source.kind in ("text", "file", "url")
+        )
 
     if status == "done":
         verdict = "fail" if hard_fail else (
@@ -293,7 +308,8 @@ def project_result(
         job_id=str(task.get("id") or ""),
         status=status,
         verdict=verdict,
-        spec_hash=spec_hash(raw_spec),
+        spec_hash=spec_hash(raw_spec,
+                            allowed_source_roots=allowed_source_roots),
         artifacts=artifacts,
         sources_used=rows,
         checks=tuple(checks),

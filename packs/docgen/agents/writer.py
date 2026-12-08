@@ -92,6 +92,21 @@ class ContentChunk:
     relevance_score: float = 0.0
 
 
+#: 能力面提交在输入文档尾部写入的机器可读规格注释行前缀
+SPEC_JSON_MARKER = "# LOOM_SPEC_JSON: "
+
+
+def parse_spec_json(text: str) -> dict:
+    """从输入文档解析 LOOM_SPEC_JSON 注释行（无则返回 {}）。
+
+    与 loom_core.capability_submit 写入的前缀配对；解析失败时静默
+    返回 {}（不阻断生成）。保留本地包装以兼容既有调用。
+    """
+    from loom_core.capability_submit import parse_spec_json as _parse
+
+    return _parse(text)
+
+
 def _md_escape(text: str) -> str:
     """Escape markdown special chars inside link text/url."""
     return text.replace("[", "\\[").replace("]", "\\]").replace("(", "\\(").replace(")", "\\)").replace("*", "\\*").replace("_", "\\_")
@@ -180,6 +195,10 @@ class WriterAgent(BaseAgent):
         self._stream_callbacks: dict = {}
         self._stream_callbacks_lock = threading.Lock()
         self._audience_level = "中级"  # 默认读者水平，可被 spec.audience 覆盖
+        # 能力面规格注入（2026-12-08 生成导向）：_spec_directives 追加到
+        # system prompt；_spec_articles 为调用方提供的 text/file 素材
+        self._spec_directives: str = ""
+        self._spec_articles: list[dict] = []
 
         # 规则过渡句模板（0 成本兜底）
         self._transition_templates = [
@@ -681,6 +700,20 @@ class WriterAgent(BaseAgent):
             if spec.get("audience"):
                 self._audience_level = spec["audience"]
 
+        # 能力面规格注入（2026-12-08 生成导向）：输入文档尾部的
+        # LOOM_SPEC_JSON 携带调用方意图，优先于 legacy spec。
+        # 每次运行先清零，避免同一实例复用时残留上一次能力面规格。
+        self._spec_directives = ""
+        self._spec_articles = []
+        input_spec = self._read_input_spec(input_file)
+        if input_spec:
+            profile = input_spec.get("prompt_profile")
+            if isinstance(profile, str) and profile.strip():
+                self._prompt_profile = profile.strip()
+                self.log_info(f"能力面规格指定 prompt_profile={self._prompt_profile}")
+            self._spec_directives = self._build_spec_directives(input_spec)
+            self._spec_articles = self._build_spec_articles(input_spec)
+
         if not query:
             queries = payload.get("queries", [])
             query = queries[0] if queries else ""
@@ -702,7 +735,8 @@ class WriterAgent(BaseAgent):
         llm_available = self._llm_available()
 
         # ── 优先使用 fetcher 的完整文章 ──
-        articles = payload.get("articles", [])
+        # 能力面提供的 text/file 素材排在最前：调用方自带资料优先接地
+        articles = list(self._spec_articles) + list(payload.get("articles", []))
         kb_hits = self._kb_hits(payload)
         if articles and kb_hits:
             self.log_warning(
@@ -951,6 +985,18 @@ class WriterAgent(BaseAgent):
             art_url = art.get("url", "")
             if art_url and art_url in seen_urls:
                 continue
+            # 内联 text（能力面 text 源）优先于本地文件读取
+            inline_text = art.get("text", "")
+            if inline_text:
+                article_contents.append({
+                    "title": art.get("title", ""),
+                    "url": art_url,
+                    "source": art.get("source", ""),
+                    "text": inline_text,
+                })
+                if art_url:
+                    seen_urls.add(art_url)
+                continue
             local_path = art.get("local_path", "")
             if local_path and os.path.exists(local_path):
                 try:
@@ -1133,6 +1179,90 @@ class WriterAgent(BaseAgent):
             return {}
 
     # ─── 多轮 LLM 重构：辅助方法（供 _restructure_document 调用） ──────────
+
+    def _read_input_spec(self, input_file: str) -> dict:
+        """读取输入文档尾部的 LOOM_SPEC_JSON（能力面提交时写入）。"""
+        if not input_file or not os.path.exists(input_file):
+            return {}
+        try:
+            with open(input_file, encoding="utf-8") as f:
+                return parse_spec_json(f.read())
+        except Exception as e:
+            self.log_warning(f"解析能力面规格失败: {e}")
+            return {}
+
+    @staticmethod
+    def _build_spec_directives(spec: dict) -> str:
+        """把规格里的受众/长度/必含/禁含转成 system prompt 追加指令。"""
+        parts: list[str] = []
+        audience = spec.get("audience") or {}
+        if isinstance(audience, dict):
+            level = audience.get("level")
+            tone = audience.get("tone")
+            role = audience.get("role")
+            language = audience.get("language")
+            if role:
+                parts.append(f"目标读者角色：{role}")
+            if level:
+                parts.append(f"读者水平：{level}（按此调整术语深度与背景铺垫）")
+            if tone:
+                parts.append(f"语气风格：{tone}")
+            if language:
+                parts.append(f"输出语言：{language}")
+        constraints = spec.get("constraints") or {}
+        if isinstance(constraints, dict):
+            length = constraints.get("length") or {}
+            if isinstance(length, dict):
+                unit = length.get("unit", "words")
+                lo = length.get("min")
+                hi = length.get("max")
+                if lo is not None or hi is not None:
+                    parts.append(
+                        f"篇幅目标：{lo if lo is not None else 0}"
+                        f"..{hi if hi is not None else '不限'} {unit}")
+            if constraints.get("must_cover"):
+                parts.append("必须覆盖以下要点（缺一不可）：")
+                parts.extend(f"- {item}" for item in constraints["must_cover"])
+            if constraints.get("must_avoid"):
+                parts.append("严禁出现以下内容：")
+                parts.extend(f"- {item}" for item in constraints["must_avoid"])
+        if not parts:
+            return ""
+        return "\n".join(["【调用方规格】"] + parts)
+
+    @staticmethod
+    def _build_spec_articles(spec: dict) -> list[dict]:
+        """把规格里的 text/file 源转成 writer 的 articles 素材。
+
+        url 源不在此处理（由 fetcher 直取）；kb 源走知识库路径。
+        """
+        articles: list[dict] = []
+        for source in spec.get("sources") or []:
+            if not isinstance(source, dict):
+                continue
+            kind = source.get("kind")
+            sid = source.get("id") or f"s{len(articles) + 1}"
+            if kind == "text" and source.get("content"):
+                articles.append({
+                    "title": f"资料 {sid}",
+                    "url": "",
+                    "source": "spec-text",
+                    "text": str(source["content"]),
+                })
+            elif kind == "file" and source.get("local_path"):
+                articles.append({
+                    "title": f"资料 {sid}",
+                    "url": "",
+                    "source": "spec-file",
+                    "local_path": str(source["local_path"]),
+                })
+        return articles
+
+    def _enhance_system_prompt_with_spec(self, system_prompt: str) -> str:
+        """能力面规格指令追加到 system prompt（生成导向，非事后检查）。"""
+        if self._spec_directives:
+            return system_prompt + "\n\n" + self._spec_directives
+        return system_prompt
 
     def _enhance_system_prompt_with_feedback(self, system_prompt: str) -> str:
         """质量闭环：读取历史低分模式，附加改进提醒到 system prompt"""
@@ -1344,6 +1474,8 @@ class WriterAgent(BaseAgent):
 
         # 质量闭环增强 prompt（随反馈状态变化，并入缓存 key）
         system_prompt = self._enhance_system_prompt_with_feedback(base_system_prompt)
+        # 能力面规格指令（调用方意图，并入缓存 key）
+        system_prompt = self._enhance_system_prompt_with_spec(system_prompt)
 
         cache_key_short = hashlib.sha256(
             (query + "\x00" + title[:50] + "\x00" + system_prompt + "\x00" + context).encode()
