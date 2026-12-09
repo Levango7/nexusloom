@@ -93,14 +93,19 @@ def test_non_object_spec_rejected(bad):
         parse_spec(bad)
 
 
-@pytest.mark.parametrize("bad", [None, 0, 2, "1", True])
-def test_schema_version_must_be_exactly_one(bad):
+@pytest.mark.parametrize("bad", [None, 0, 3, "1", True])
+def test_schema_version_must_be_one_or_two(bad):
     spec = minimal()
     if bad is None:
         spec.pop("schema_version")
     else:
         spec["schema_version"] = bad
     assert "schema_version" in err_fields(spec)
+
+
+@pytest.mark.parametrize("good", [1, 2])
+def test_schema_version_accepts_one_and_two(good):
+    assert parse_spec(minimal(schema_version=good)).schema_version == good
 
 
 def test_unknown_top_level_field_rejected():

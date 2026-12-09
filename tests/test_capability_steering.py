@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from loom_core.capability import DOC_TYPES
 from loom_core.capability_submit import (
     SPEC_JSON_MARKER,
@@ -121,3 +123,40 @@ def test_writer_read_input_spec(tmp_path):
     parsed = w._read_input_spec(str(input_file))
     assert parsed["type"] == "report"
     assert w._read_input_spec(str(tmp_path / "missing.md")) == {}
+
+
+def test_writer_directives_include_feedback():
+    directives = WriterAgent._build_spec_directives(
+        _spec(feedback=["补充成本拆解", "删掉内部代号"]))
+    assert "调用方反馈" in directives
+    assert "上次裁决未通过" in directives
+    assert "补充成本拆解" in directives
+    assert "删掉内部代号" in directives
+
+
+def test_spec_to_query_roundtrips_feedback_v2():
+    doc = spec_to_query(_spec(schema_version=2,
+                              feedback=["补成本拆解"]))
+    marker = [ln for ln in doc.split("\n")
+              if ln.startswith(SPEC_JSON_MARKER)]
+    assert len(marker) == 1
+    payload = json.loads(marker[0][len(SPEC_JSON_MARKER):])
+    assert payload["schema_version"] == 2
+    assert payload["feedback"] == ["补成本拆解"]
+
+
+def test_feedback_rejected_under_v1():
+    from loom_core.capability import SpecValidationError, parse_spec
+
+    # v1 下 feedback 属未知字段，parse_spec 应拒绝
+    with pytest.raises(SpecValidationError):
+        parse_spec(_spec(schema_version=1, feedback=["补成本拆解"]))
+
+
+def test_feedback_accepted_under_v2():
+    from loom_core.capability import parse_spec
+
+    spec = parse_spec(_spec(schema_version=2,
+                            feedback=["补成本拆解", "加风险表"]))
+    assert spec.feedback == ("补成本拆解", "加风险表")
+

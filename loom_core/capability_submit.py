@@ -175,6 +175,8 @@ def _spec_json(spec: DocumentSpec, roots: Sequence[Path]) -> dict[str, Any]:
         payload["sources"] = [
             _ingest_source(source, roots) for source in spec.sources
         ]
+    if spec.feedback:
+        payload["feedback"] = list(spec.feedback)
     return payload
 
 

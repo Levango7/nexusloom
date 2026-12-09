@@ -49,6 +49,7 @@ REVIEW_FLOOR_ENV = "LOOM_CAPABILITY_REVIEW_FLOOR"
 _TOP_KEYS = frozenset({
     "schema_version", "type", "topic", "title", "audience",
     "constraints", "sources", "review", "output_name", "metadata",
+    "feedback",
 })
 _AUDIENCE_KEYS = frozenset({"role", "level", "language", "tone"})
 _CONSTRAINT_KEYS = frozenset({
@@ -65,6 +66,8 @@ _META_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 _MAX_SOURCES = 20
+_MAX_FEEDBACK_ITEMS = 50
+_MAX_FEEDBACK_CHARS = 200
 _MAX_TEXT_REF = 100_000
 _MAX_KB_REF = 200
 _MAX_TOPIC = 500
@@ -147,6 +150,7 @@ class DocumentSpec:
     review: str = "auto"
     output_name: str | None = None
     metadata: dict[str, str] = field(default_factory=dict)
+    feedback: tuple[str, ...] = ()
 
 
 def _is_int(value: Any) -> bool:
@@ -413,6 +417,34 @@ def _parse_sources(value: Any, errors: list[dict[str, str]],
     return tuple(out)
 
 
+def _parse_feedback(value: Any, errors: list[dict[str, str]]) -> tuple[str, ...]:
+    """精修回路：调用方透传的改进指令（上次 verdict 失败项等）。"""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        errors.append({"field": "feedback", "reason": "必须是字符串列表"})
+        return ()
+    if len(value) > _MAX_FEEDBACK_ITEMS:
+        errors.append({"field": "feedback",
+                       "reason": f"最多 {_MAX_FEEDBACK_ITEMS} 条（{len(value)}）"})
+        return ()
+    out: list[str] = []
+    for index, item in enumerate(value):
+        path = f"feedback[{index}]"
+        if not isinstance(item, str):
+            errors.append({"field": path, "reason": "必须是字符串"})
+            continue
+        text = item.strip()
+        if not text:
+            continue
+        if len(text) > _MAX_FEEDBACK_CHARS:
+            errors.append({"field": path,
+                           "reason": f"超过 {_MAX_FEEDBACK_CHARS} 字符上限"})
+            continue
+        out.append(text)
+    return tuple(out)
+
+
 def _parse_output_name(value: Any, errors: list[dict[str, str]]) -> str | None:
     if value is None:
         return None
@@ -486,8 +518,9 @@ def parse_spec(payload: Any, *,
     version = payload.get("schema_version")
     if not _is_int(version):
         errors.append({"field": "schema_version", "reason": "必填整数"})
-    elif version != 1:
-        errors.append({"field": "schema_version", "reason": f"只认 1（实际 {version}）"})
+    elif version not in (1, 2):
+        errors.append({"field": "schema_version",
+                       "reason": f"只认 1 或 2（实际 {version}）"})
 
     doc_type = payload.get("type")
     if not isinstance(doc_type, str):
@@ -510,11 +543,18 @@ def parse_spec(payload: Any, *,
 
     output_name = _parse_output_name(payload.get("output_name"), errors)
     metadata = _parse_metadata(payload.get("metadata"), errors)
+    feedback = _parse_feedback(payload.get("feedback"), errors)
+    # 版本纪律：feedback 是 v2 字段，v1 下显式拒绝（旧服务端不误收）
+    if "feedback" in payload and version != 2:
+        errors.append({"field": "feedback",
+                       "reason": "仅 schema_version 2 支持（v1 请省略）"})
 
     if errors:
         raise SpecValidationError(errors)
     return DocumentSpec(
-        type=str(doc_type), topic=str(topic), schema_version=1, title=title,
-        audience=audience, constraints=constraints, sources=sources,
-        review=str(review), output_name=output_name, metadata=metadata)
+        type=str(doc_type), topic=str(topic),
+        schema_version=int(version) if _is_int(version) else 1,
+        title=title, audience=audience, constraints=constraints,
+        sources=sources, review=str(review), output_name=output_name,
+        metadata=metadata, feedback=feedback)
 

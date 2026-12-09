@@ -1226,9 +1226,14 @@ class WriterAgent(BaseAgent):
             if constraints.get("must_avoid"):
                 parts.append("严禁出现以下内容：")
                 parts.extend(f"- {item}" for item in constraints["must_avoid"])
-        if not parts:
+        blocks = ["【调用方规格】"] + parts
+        feedback = spec.get("feedback")
+        if feedback:
+            blocks.append("【调用方反馈】上次裁决未通过的改进点，本次必须逐条落实：")
+            blocks.extend(f"- {item}" for item in feedback)
+        if len(blocks) == 1:
             return ""
-        return "\n".join(["【调用方规格】"] + parts)
+        return "\n".join(blocks)
 
     @staticmethod
     def _build_spec_articles(spec: dict) -> list[dict]:
