@@ -1192,14 +1192,20 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4133 个测试本机全绿**（`4133 passed, 26 skipped, 6 deselected`，2026-12-01 按 +111 条
+**4147 个测试本机全绿**（`4147 passed, 26 skipped, 6 deselected`，2026-12-09 按 +14 条
+（生成导向层 7 条：type→prompt profile 覆盖 / LOOM_SPEC_JSON 往返 / 不污染检索词 /
+writer 指令构建 / writer 素材构建 / 输入规格读取 / 模板加载 —— PR #170 合并时未记账，
+本批一并补记；v2 精修回路 7 条：feedback 指令注入 / feedback 渲染往返 / v1 下 feedback
+拒绝 / v2 下 feedback 接受 / schema_version 接受 1 与 2 / 结果投影按 spec 路由源 /
+显式注入 sources_used 优先）自 4133/26 推为；当前收集 4173（Linux CI 4172，预算内）；
+2026-12-01 按 +111 条
 （封装批 SDK 8 条 + 重定向凭证剥离 2 条 + GET 幂等重试 4 条 + 能力契约 DocumentSpec 52 条
 + DocumentResult 投影 13 条 + MCP 工具面 profile 6 条 + 能力面提交入口 8 条 + HTTP 端点 3 条
 + 离线端到端冒烟 1 条 + 结果取回端点 2 条
 + shutdown 等待/超时、同名任务线程登记、finalize 异常清账、线程启动失败回滚、checkpoint 清理并发消失 6 条
 + B5 默认后端接线 4 条：三个存储显式路径优先 / 仅环境变量驱动的真实 PG 写读一体，
 其中 PG 判据在无 `LOOM_TEST_PG_URL` 时 skip）
-自 4022/25 推为；当前收集 4159（Linux 预算内）；
+自 4022/25 推为；
 2026-11-28 按 +14 条
 （A6 逐产物保留期：过期删文件+行 / 无保留期保留文件 / 保留期未到保留文件 / 文件缺失不炸 / retention_until 读回 / 配置读取 / 默认 0 / enabled 含 deliverables_days / 写侧填与不填 / 只配 deliverables_days 也回收 / 固定路径被覆盖时保留新文件 / 缺文件身份时只删行）自 4008 同 skipped 集推为；2026-11-28 按 A5 合并后收集 4033 与 skipped 25 对账自 4005 推为；2026-11-26 按 +4 条
 （A5 运行间差异：配置变 / 首次无上次 / 越权不可见 / admin 跨 principal 可见）自 4001 同 skipped 集推为；2026-11-26 按 +2 条
