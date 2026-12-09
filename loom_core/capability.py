@@ -553,7 +553,8 @@ def parse_spec(payload: Any, *,
         raise SpecValidationError(errors)
     return DocumentSpec(
         type=str(doc_type), topic=str(topic),
-        schema_version=int(version) if _is_int(version) else 1,
+        schema_version=int(version) if isinstance(version, int)
+        and not isinstance(version, bool) else 1,
         title=title, audience=audience, constraints=constraints,
         sources=sources, review=str(review), output_name=output_name,
         metadata=metadata, feedback=feedback)
