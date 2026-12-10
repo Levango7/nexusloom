@@ -17,7 +17,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `audience` | object | 否 | 缺省 = 通用读者；见 §1.1 |
 | `constraints` | object | 否 | 验收标准（不是生成保证）；见 §1.2 |
 | `sources` | list | 否 | 最多 20 条；缺省 = 联网检索；见 §1.3 |
-| `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门 |
+| `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门。**仅适用于能批准的宿主**；无人值守宿主用 `auto`（见 §4 决策 4） |
 | `output_name` | str | 否 | `[A-Za-z0-9._-]{1,100}`，不得含路径分隔符、不得为 `.`/`..`、不得含 `..` |
 | `metadata` | dict[str,str] | 否 | 调用方透传，进追溯不参与路由；≤20 键，键 ≤64 且 `[A-Za-z0-9._-]`，值 ≤500 |
 | `feedback` | str[] | 否 | 仅 `schema_version: 2`。精修回路：调用方透传的改进指令（如上次 `verdict` 失败项），≤50 条，每条 strip 后 1–200 字符；渲染进生成指令，不参与路由 |
@@ -133,6 +133,10 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
    仅预算/截止超限才 `status: failed`（硬失败）。
 4. **`review` 缺省 `auto`**：无人值守宿主是常态；运维可配置下限强制 `human`
    （配置项 v1 预留 `LOOM_CAPABILITY_REVIEW_FLOOR`），强制后 spec 里的 `auto` 被抬升。
+   **`review: human` 的边界**：它要求宿主具备批准能力（能处理
+   `approval_required` 并放行/驳回）。**无人值守宿主（AI-to-AI）不应选
+   `human`**——否则运行停在人审门、无人放行，成为死路；这类宿主用
+   `auto`（缺省）。需要人审的宿主才显式选 `human` 并自行处理批准。
 
 ## 5. 版本与弃用纪律
 
