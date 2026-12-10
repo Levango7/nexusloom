@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from .input_schema import InputValidationError
 
 CAPABILITY = "document"
-CAPABILITY_VERSION = 2
+CAPABILITY_VERSION = 3
 
 DOC_TYPES = frozenset(
     {"report", "minutes", "guide", "summary", "proposal", "letter", "other"})
@@ -53,7 +53,8 @@ _TOP_KEYS = frozenset({
 })
 _AUDIENCE_KEYS = frozenset({"role", "level", "language", "tone"})
 _CONSTRAINT_KEYS = frozenset({
-    "length", "must_cover", "must_avoid", "budget", "deadline_seconds", "formats",
+    "length", "must_cover", "must_avoid", "budget", "deadline_seconds",
+    "formats", "max_refinements",
 })
 _LENGTH_KEYS = frozenset({"min", "max", "unit"})
 _BUDGET_KEYS = frozenset({"currency", "max"})
@@ -127,6 +128,7 @@ class Constraints:
     budget: Budget | None = None
     deadline_seconds: int | None = None
     formats: tuple[str, ...] = ("md",)
+    max_refinements: int = 0
 
 
 @dataclass(frozen=True)
@@ -328,9 +330,16 @@ def _parse_constraints(value: Any, errors: list[dict[str, str]],
         errors.append({"field": "constraints.deadline_seconds",
                        "reason": "1 到 86400 的整数"})
         deadline = None
+    max_refinements = value.get("max_refinements", 0)
+    if max_refinements is not None and (
+            not _is_int(max_refinements) or not 0 <= max_refinements <= 3):
+        errors.append({"field": "constraints.max_refinements",
+                       "reason": "0 到 3 的整数（0 = 不自动精修）"})
+        max_refinements = 0
     return Constraints(length=length, must_cover=must_cover, must_avoid=must_avoid,
                        budget=budget, deadline_seconds=deadline,
-                       formats=_parse_formats(value, errors, available))
+                       formats=_parse_formats(value, errors, available),
+                       max_refinements=int(max_refinements))
 
 
 def _file_ref_ok(ref: str, roots: Sequence[Path] | None) -> bool:
@@ -518,9 +527,9 @@ def parse_spec(payload: Any, *,
     version = payload.get("schema_version")
     if not _is_int(version):
         errors.append({"field": "schema_version", "reason": "必填整数"})
-    elif version not in (1, 2):
+    elif version not in (1, 2, 3):
         errors.append({"field": "schema_version",
-                       "reason": f"只认 1 或 2（实际 {version}）"})
+                       "reason": f"只认 1、2 或 3（实际 {version}）"})
 
     doc_type = payload.get("type")
     if not isinstance(doc_type, str):
@@ -548,6 +557,13 @@ def parse_spec(payload: Any, *,
     if "feedback" in payload and version != 2:
         errors.append({"field": "feedback",
                        "reason": "仅 schema_version 2 支持（v1 请省略）"})
+    # max_refinements 是 v3 字段，v1/v2 下显式拒绝
+    constraints_raw = payload.get("constraints") or {}
+    if (isinstance(constraints_raw, dict)
+            and "max_refinements" in constraints_raw
+            and version != 3):
+        errors.append({"field": "constraints.max_refinements",
+                       "reason": "仅 schema_version 3 支持（v1/v2 请省略）"})
 
     if errors:
         raise SpecValidationError(errors)

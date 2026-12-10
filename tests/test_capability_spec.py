@@ -93,8 +93,8 @@ def test_non_object_spec_rejected(bad):
         parse_spec(bad)
 
 
-@pytest.mark.parametrize("bad", [None, 0, 3, "1", True])
-def test_schema_version_must_be_one_or_two(bad):
+@pytest.mark.parametrize("bad", [None, 0, 4, "1", True])
+def test_schema_version_must_be_one_two_or_three(bad):
     spec = minimal()
     if bad is None:
         spec.pop("schema_version")
@@ -103,8 +103,8 @@ def test_schema_version_must_be_one_or_two(bad):
     assert "schema_version" in err_fields(spec)
 
 
-@pytest.mark.parametrize("good", [1, 2])
-def test_schema_version_accepts_one_and_two(good):
+@pytest.mark.parametrize("good", [1, 2, 3])
+def test_schema_version_accepts_one_two_three(good):
     assert parse_spec(minimal(schema_version=good)).schema_version == good
 
 
@@ -283,7 +283,7 @@ def test_spec_hash_rejects_invalid_spec():
 
 def test_capability_identity():
     assert CAPABILITY == "document"
-    assert CAPABILITY_VERSION == 2
+    assert CAPABILITY_VERSION == 3
 
 
 def test_error_dict_shape_matches_input_schema():

@@ -161,6 +161,68 @@ def test_feedback_accepted_under_v2():
     assert spec.feedback == ("补成本拆解", "加风险表")
 
 
+def test_max_refinements_accepted_under_v3():
+    from loom_core.capability import parse_spec
+
+    spec = parse_spec(_spec(schema_version=3,
+                            constraints={"max_refinements": 2}))
+    assert spec.constraints.max_refinements == 2
+    # 缺省 0（不自动精修）
+    assert parse_spec(_spec(schema_version=3)).constraints.max_refinements == 0
+
+
+def test_max_refinements_bounds():
+    from loom_core.capability import SpecValidationError, parse_spec
+
+    for bad in (-1, 4, "x"):
+        with pytest.raises(SpecValidationError):
+            parse_spec(_spec(schema_version=3,
+                             constraints={"max_refinements": bad}))
+
+
+def test_max_refinements_rejected_under_v1_v2():
+    from loom_core.capability import SpecValidationError, parse_spec
+
+    for version in (1, 2):
+        with pytest.raises(SpecValidationError):
+            parse_spec(_spec(schema_version=version,
+                             constraints={"max_refinements": 1}))
+
+
+def test_feedback_from_checks_only_fail_warn():
+    from loom_core.capability_submit import _feedback_from_checks
+
+    class _Check:
+        def __init__(self, name, result):
+            self.name, self.result = name, result
+            self.detail, self.threshold, self.actual = "", "", ""
+
+    checks = [_Check("must_cover", "fail"),
+              _Check("length", "warn"),
+              _Check("deadline", "pass")]
+    feedback = _feedback_from_checks(checks)
+    assert len(feedback) == 2
+    assert any("must_cover" in f for f in feedback)
+    assert any("length" in f for f in feedback)
+    assert _feedback_from_checks([_Check("x", "pass")]) == []
+
+
+def test_task_payload_from_task():
+    from loom_core.capability_submit import _task_payload_from
+
+    class _Task:
+        class _Status:
+            value = "done"
+        id, status = "t1", _Status()
+        output_content, output_path = "正文", "out/t1.md"
+        awaiting_approval = None
+
+    payload = _task_payload_from(_Task())
+    assert payload["status"] == "done"
+    assert payload["output_content"] == "正文"
+    assert payload["artifacts"] == []
+
+
 def test_kb_source_routes_to_capability_kb():
     from loom_core.capability import parse_spec
     from loom_core.capability_submit import _route_pipeline

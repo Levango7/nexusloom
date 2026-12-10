@@ -1907,10 +1907,21 @@ class AdminHandler(BaseHTTPRequestHandler):
                 }
         except Exception as e:  # noqa: BLE001
             _logger.warning("[AdminAPI] capability delivery 读取失败 %s: %s", job_id, e)
+        refinements = None
+        try:
+            from .capability_submit import _refinements_path
+
+            refinements_path = _refinements_path(job_id)
+            if refinements_path.is_file():
+                refinements = json.loads(
+                    refinements_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            refinements = None
         try:
             result = project_result(
                 raw_spec, self._task_payload(task), delivery=delivery,
-                allowed_source_roots=_allowed_source_roots(self.orch))
+                allowed_source_roots=_allowed_source_roots(self.orch),
+                refinements=refinements)
         except Exception as e:  # noqa: BLE001
             _logger.warning("[AdminAPI] capability 投影失败 %s: %s", job_id, e)
             return self._json({"error": "projection failed"}, 500)

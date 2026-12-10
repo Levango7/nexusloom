@@ -58,6 +58,18 @@ class SectionAttribution:
 
 
 @dataclass(frozen=True)
+class RefinementRound:
+    """精修回路一轮（v3 自动回路）。
+
+    round 0 是首轮（无 feedback）；其后每轮带上一轮失败项再生。
+    """
+    round: int
+    verdict: str
+    feedback: tuple[str, ...] = ()
+    checks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class CheckResult:
     name: str
     kind: str
@@ -92,6 +104,7 @@ class DocumentResult:
     artifacts: tuple[ArtifactInfo, ...] = ()
     sources_used: tuple[SourceUsed, ...] = ()
     section_attributions: tuple[SectionAttribution, ...] = ()
+    refinements: tuple[RefinementRound, ...] = ()
     checks: tuple[CheckResult, ...] = ()
     uncertainties: tuple[Uncertainty, ...] = ()
     errors: tuple[ResultError, ...] = ()
@@ -270,6 +283,24 @@ def _collect_section_attributions(
     return ()
 
 
+def _collect_refinements(
+        refinements: Sequence[dict[str, Any]] | None) -> tuple[RefinementRound, ...]:
+    """精修回路轮次（v3 自动回路）；无则空。"""
+    if not refinements:
+        return ()
+    out: list[RefinementRound] = []
+    for row in refinements:
+        if not isinstance(row, dict):
+            continue
+        out.append(RefinementRound(
+            round=int(row.get("round", 0)),
+            verdict=str(row.get("verdict", "")),
+            feedback=tuple(str(f) for f in (row.get("feedback") or [])),
+            checks=tuple(str(c) for c in (row.get("checks") or [])),
+        ))
+    return tuple(out)
+
+
 def result_to_dict(result: DocumentResult) -> dict[str, Any]:
     """能力面 JSON 形态（dataclasses → dict；字段名即契约拼写）。"""
     return asdict(result)
@@ -282,6 +313,7 @@ def project_result(
     delivery: dict[str, Any] | None = None,
     sources_used: Sequence[dict[str, Any]] | None = None,
     allowed_source_roots: Sequence[Path] | None = None,
+    refinements: Sequence[dict[str, Any]] | None = None,
 ) -> DocumentResult:
     """把一次运行的可确定事实投影成能力面结果。
 
@@ -363,6 +395,7 @@ def project_result(
         artifacts=artifacts,
         sources_used=rows,
         section_attributions=_collect_section_attributions(task),
+        refinements=_collect_refinements(refinements),
         checks=tuple(checks),
         uncertainties=tuple(uncertainties),
         errors=errors,
