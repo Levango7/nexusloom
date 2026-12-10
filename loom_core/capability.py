@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from .input_schema import InputValidationError
 
 CAPABILITY = "document"
-CAPABILITY_VERSION = 1
+CAPABILITY_VERSION = 2
 
 DOC_TYPES = frozenset(
     {"report", "minutes", "guide", "summary", "proposal", "letter", "other"})

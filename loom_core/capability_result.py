@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .capability import DocumentSpec, parse_spec, spec_hash
+from .capability import CAPABILITY, CAPABILITY_VERSION, DocumentSpec, parse_spec, spec_hash
 
 _MIME = {
     ".md": "text/markdown",
@@ -43,6 +43,18 @@ class SourceUsed:
     source_id: str
     kind: str
     ref: str
+
+
+@dataclass(frozen=True)
+class SectionAttribution:
+    """段级源归因：某节由哪些源贡献。
+
+    attributed=False 表示该节由 LLM 重构生成、无确定性段→源映射，
+    如实标记而不猜。
+    """
+    section: str
+    sources: tuple[str, ...] = ()
+    attributed: bool = True
 
 
 @dataclass(frozen=True)
@@ -75,8 +87,11 @@ class DocumentResult:
     status: str
     verdict: str
     spec_hash: str
+    capability: dict = field(default_factory=lambda: {
+        "name": CAPABILITY, "version": CAPABILITY_VERSION})
     artifacts: tuple[ArtifactInfo, ...] = ()
     sources_used: tuple[SourceUsed, ...] = ()
+    section_attributions: tuple[SectionAttribution, ...] = ()
     checks: tuple[CheckResult, ...] = ()
     uncertainties: tuple[Uncertainty, ...] = ()
     errors: tuple[ResultError, ...] = ()
@@ -221,6 +236,40 @@ def _map_status(task: dict[str, Any]) -> tuple[str, tuple[ResultError, ...]]:
     raise ValueError(f"未终态不可投影：status={raw or '空'}")
 
 
+def _collect_section_attributions(
+        task: dict[str, Any]) -> tuple[SectionAttribution, ...]:
+    """从节点结果收集段级源归因。
+
+    writer 节点名在池化/别名下可能带后缀（如 writer__0），
+    故扫描全部节点结果取含 section_attributions 的那份。
+    """
+    result = task.get("result") or {}
+    if not isinstance(result, dict):
+        return ()
+    # 优先精确 writer，其次任一含 section_attributions 的节点
+    candidates = [result.get("writer")]
+    candidates.extend(v for k, v in result.items()
+                      if k != "writer" and isinstance(v, dict))
+    for node_result in candidates:
+        if not isinstance(node_result, dict):
+            continue
+        rows = node_result.get("section_attributions")
+        if not isinstance(rows, list):
+            continue
+        out: list[SectionAttribution] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            out.append(SectionAttribution(
+                section=str(row.get("section") or ""),
+                sources=tuple(str(s) for s in (row.get("sources") or [])),
+                attributed=bool(row.get("attributed", True)),
+            ))
+        if out:
+            return tuple(out)
+    return ()
+
+
 def result_to_dict(result: DocumentResult) -> dict[str, Any]:
     """能力面 JSON 形态（dataclasses → dict；字段名即契约拼写）。"""
     return asdict(result)
@@ -313,6 +362,7 @@ def project_result(
                             allowed_source_roots=allowed_source_roots),
         artifacts=artifacts,
         sources_used=rows,
+        section_attributions=_collect_section_attributions(task),
         checks=tuple(checks),
         uncertainties=tuple(uncertainties),
         errors=errors,

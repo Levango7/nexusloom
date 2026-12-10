@@ -199,6 +199,7 @@ class WriterAgent(BaseAgent):
         # system prompt；_spec_articles 为调用方提供的 text/file 素材
         self._spec_directives: str = ""
         self._spec_articles: list[dict] = []
+        self._spec_kb_ids: list[str] = []  # kb 源 id（段归因用）
 
         # 规则过渡句模板（0 成本兜底）
         self._transition_templates = [
@@ -705,6 +706,7 @@ class WriterAgent(BaseAgent):
         # 每次运行先清零，避免同一实例复用时残留上一次能力面规格。
         self._spec_directives = ""
         self._spec_articles = []
+        self._spec_kb_ids = []
         input_spec = self._read_input_spec(input_file)
         if input_spec:
             profile = input_spec.get("prompt_profile")
@@ -713,6 +715,12 @@ class WriterAgent(BaseAgent):
                 self.log_info(f"能力面规格指定 prompt_profile={self._prompt_profile}")
             self._spec_directives = self._build_spec_directives(input_spec)
             self._spec_articles = self._build_spec_articles(input_spec)
+            self._spec_kb_ids = [
+                str(source.get("id") or "")
+                for source in input_spec.get("sources") or []
+                if isinstance(source, dict)
+                and source.get("kind") == "kb" and source.get("id")
+            ]
 
         if not query:
             queries = payload.get("queries", [])
@@ -900,10 +908,17 @@ class WriterAgent(BaseAgent):
         for h in hits:
             key = str(h.get("heading_path") or h.get("title") or "相关资料")
             groups.setdefault(key, []).append(h)
+        section_attributions: list[dict] = []
         for heading, items in groups.items():
             parts.extend([f"## {heading}", ""])
             for h in items:
                 parts.extend([str(h["content"]).strip(), ""])
+            # kb 命中来自对 spec kb 源的检索；按查询归因到 kb 源 id
+            section_attributions.append({
+                "section": heading,
+                "sources": list(self._spec_kb_ids),
+                "attributed": bool(self._spec_kb_ids),
+            })
 
         parts.extend(["## 参考资料（本地知识库）", ""])
         for i, h in enumerate(hits, 1):
@@ -927,9 +942,13 @@ class WriterAgent(BaseAgent):
                 stats["llm_used"] = True
                 stats["char_count"] = len(restructured)
                 return {"status": "ok", "task_id": task_id,
-                        "content": restructured, "stats": stats}
+                        "content": restructured,
+                        "section_attributions": section_attributions,
+                        "stats": stats}
 
-        return {"status": "ok", "task_id": task_id, "content": draft, "stats": stats}
+        return {"status": "ok", "task_id": task_id, "content": draft,
+                "section_attributions": section_attributions,
+                "stats": stats}
 
     # ═══════════════════════════════════════════════
     # 新流程：文章 → 骨架 → TF-IDF 填充
@@ -992,6 +1011,7 @@ class WriterAgent(BaseAgent):
                     "title": art.get("title", ""),
                     "url": art_url,
                     "source": art.get("source", ""),
+                    "source_id": art.get("source_id", ""),
                     "text": inline_text,
                 })
                 if art_url:
@@ -1006,6 +1026,7 @@ class WriterAgent(BaseAgent):
                         "title": art.get("title", ""),
                         "url": art.get("url", ""),
                         "source": art.get("source", ""),
+                        "source_id": art.get("source_id", ""),
                         "text": text,
                     })
                     if art_url:
@@ -1068,6 +1089,7 @@ class WriterAgent(BaseAgent):
         all_refs = []
         global_seen_paras: set[str] = set()  # 全局段落去重，避免同一段落在多个章节中重复出现
         empty_sections: list[str] = []  # 未能填充内容的章节（降级声明用）
+        section_attributions: list[dict] = []  # 段→源归因（能力面投影）
         for sec in skeleton:
             content_parts.append(f"## {sec['heading']}")
             content_parts.append("")
@@ -1081,6 +1103,11 @@ class WriterAgent(BaseAgent):
                 content_parts.append("")
                 empty_sections.append(sec.get("heading", ""))
             all_refs.extend(filled["references"])
+            section_attributions.append({
+                "section": sec.get("heading", ""),
+                "sources": sorted(set(filled.get("source_ids") or [])),
+                "attributed": bool(filled.get("source_ids")),
+            })
             content_parts.append("---")
             content_parts.append("")
 
@@ -1140,6 +1167,7 @@ class WriterAgent(BaseAgent):
             "status": "ok",
             "task_id": task_id,
             "content": polished,
+            "section_attributions": section_attributions,
             "stats": {
                 "articles_used": len(article_contents),
                 "sections": len(skeleton),
@@ -1252,6 +1280,7 @@ class WriterAgent(BaseAgent):
                     "title": f"资料 {sid}",
                     "url": "",
                     "source": "spec-text",
+                    "source_id": sid,
                     "text": str(source["content"]),
                 })
             elif kind == "file" and source.get("local_path"):
@@ -1259,6 +1288,7 @@ class WriterAgent(BaseAgent):
                     "title": f"资料 {sid}",
                     "url": "",
                     "source": "spec-file",
+                    "source_id": sid,
                     "local_path": str(source["local_path"]),
                 })
         return articles
@@ -1604,10 +1634,11 @@ class WriterAgent(BaseAgent):
                 if para_sig in seen_para_hashes:
                     continue
                 seen_para_hashes.add(para_sig)
-                paragraphs.append({"text": p, "title": title, "url": url})
+                paragraphs.append({"text": p, "title": title, "url": url,
+                                   "source_id": art.get("source_id", "")})
 
         if not paragraphs:
-            return {"paragraphs": [], "references": []}
+            return {"paragraphs": [], "references": [], "source_ids": []}
 
         # TF-IDF 向量语义匹配
         scored = self._semantic_rank(paragraphs, keywords)
@@ -1615,13 +1646,20 @@ class WriterAgent(BaseAgent):
 
         result_paras = [p["text"] for p in top]
         result_refs = []
+        result_source_ids: list[str] = []
         seen_urls = set()
+        seen_source_ids = set()
         for p in top:
             if p["url"] and p["url"] not in seen_urls:
                 seen_urls.add(p["url"])
                 result_refs.append({"title": p["title"], "url": p["url"]})
+            sid = p.get("source_id", "")
+            if sid and sid not in seen_source_ids:
+                seen_source_ids.add(sid)
+                result_source_ids.append(sid)
 
-        return {"paragraphs": result_paras, "references": result_refs}
+        return {"paragraphs": result_paras, "references": result_refs,
+                "source_ids": result_source_ids}
 
     def _semantic_rank(self, paragraphs: list[dict],
                        keywords: list[str]) -> list[dict]:

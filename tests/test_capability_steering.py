@@ -185,3 +185,69 @@ def test_kb_source_renders_as_clean_query_line():
     # 让 knowledge_base 节点按 queries 直接检索
     assert "- kb: 配额策略" not in doc
 
+
+def test_fill_section_tracks_source_ids(tmp_path):
+    from loom_core.base_agent import AgentMeta
+
+    w = WriterAgent(name="writer", meta=AgentMeta(name="writer", version="2.0"),
+                    config={"quiet": True}, message_bus=None, registry=None)
+    articles = [
+        {"title": "资料 s1", "url": "", "source_id": "s1",
+         "text": "配额机制通过 quota 限制客户端字节速率，"
+                 "超限后 broker 返回配额违规错误并延迟响应。"},
+        {"title": "资料 s2", "url": "", "source_id": "s2",
+         "text": "分区策略决定消息在 broker 之间的分布方式，"
+                 "与副本机制相互独立。"},
+    ]
+    section = {"keywords": ["配额", "quota"]}
+    filled = w._fill_section(section, articles)
+    assert "s1" in filled["source_ids"]
+    assert "s2" not in filled["source_ids"]
+
+
+def test_build_from_kb_records_section_attributions(tmp_path):
+    from loom_core.base_agent import AgentMeta
+
+    w = WriterAgent(name="writer", meta=AgentMeta(name="writer", version="2.0"),
+                    config={"quiet": True}, message_bus=None, registry=None)
+    w._spec_kb_ids = ["k1"]
+    hits = [
+        {"heading_path": "配额机制", "source": "kb://doc#1",
+         "content": "配额机制限制字节速率。", "score": 0.9},
+        {"heading_path": "分区策略", "source": "kb://doc#2",
+         "content": "分区策略决定分布。", "score": 0.8},
+    ]
+    out = w._build_from_kb(hits, "Kafka 配额", "Kafka 配额", "t1")
+    assert out["status"] == "ok"
+    attrs = out["section_attributions"]
+    assert len(attrs) == 2
+    assert attrs[0]["section"] == "配额机制"
+    assert attrs[0]["sources"] == ["k1"]
+    assert attrs[0]["attributed"] is True
+
+
+def test_build_from_articles_records_section_attributions(tmp_path):
+    from unittest.mock import patch
+
+    from loom_core.base_agent import AgentMeta
+
+    w = WriterAgent(name="writer", meta=AgentMeta(name="writer", version="2.0"),
+                    config={"quiet": True}, message_bus=None, registry=None)
+    articles = [
+        {"title": "资料 s1", "url": "", "source_id": "s1",
+         "text": "配额机制通过 quota 限制客户端字节速率，"
+                 "超限后 broker 返回配额违规错误并延迟响应。"},
+    ]
+    # 有 Key 且重构可用时，走骨架+TF-IDF 填充的确定路径并返回归因
+    with patch.object(w, "_llm_available", return_value=True), \
+            patch.object(w, "_restructure_document",
+                         return_value="# 重构稿\n\n正文"):
+        out = w._build_from_articles(articles, "配额机制", "配额",
+                                      "generic-tech", "t1")
+    assert out["status"] == "ok"
+    attrs = out["section_attributions"]
+    assert attrs
+    # 至少一节接地到 s1；无命中章节如实标 attributed=False
+    assert any("s1" in a["sources"] for a in attrs)
+    assert any(a["attributed"] for a in attrs)
+
