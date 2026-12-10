@@ -913,11 +913,14 @@ class WriterAgent(BaseAgent):
             parts.extend([f"## {heading}", ""])
             for h in items:
                 parts.extend([str(h["content"]).strip(), ""])
-            # kb 命中来自对 spec kb 源的检索；按查询归因到 kb 源 id
+            # 内容级归因：kb 节标到实际命中的知识库文档
+            # （h["source"] 即索引文档标识），而非仅 spec 的 kb 查询 id。
+            doc_sources = sorted({str(h.get("source", "?"))
+                                  for h in items if h.get("source")})
             section_attributions.append({
                 "section": heading,
-                "sources": list(self._spec_kb_ids),
-                "attributed": bool(self._spec_kb_ids),
+                "sources": doc_sources,
+                "attributed": bool(doc_sources),
             })
 
         parts.extend(["## 参考资料（本地知识库）", ""])

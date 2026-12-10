@@ -221,9 +221,11 @@ def test_build_from_kb_records_section_attributions(tmp_path):
     assert out["status"] == "ok"
     attrs = out["section_attributions"]
     assert len(attrs) == 2
-    assert attrs[0]["section"] == "配额机制"
-    assert attrs[0]["sources"] == ["k1"]
-    assert attrs[0]["attributed"] is True
+    # 内容级归因：kb 节标到实际命中的知识库文档，而非仅 spec 查询 id
+    by_section = {a["section"]: a for a in attrs}
+    assert by_section["配额机制"]["sources"] == ["kb://doc#1"]
+    assert by_section["配额机制"]["attributed"] is True
+    assert by_section["分区策略"]["sources"] == ["kb://doc#2"]
 
 
 def test_build_from_articles_records_section_attributions(tmp_path):
