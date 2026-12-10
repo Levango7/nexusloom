@@ -69,6 +69,9 @@ def parse_spec_json(text: str) -> dict:
 
 
 def _route_pipeline(spec: DocumentSpec, orch: Any) -> str:
+    # kb 源优先：对宿主已建好的知识库发起查询，走检索接地流水线
+    if any(source.kind == "kb" for source in spec.sources):
+        return "capability-kb"
     routed = TYPE_PIPELINES.get(spec.type)
     if routed:
         return routed
@@ -222,7 +225,12 @@ def _render_spec(spec: DocumentSpec, *,
         lines += ["", "## 数据源"]
         for source in spec.sources:
             suffix = "（必需）" if source.required else ""
-            lines.append(f"- {source.kind}: {source.ref}{suffix}")
+            if source.kind == "kb":
+                # kb 源的 ref 是对知识库的查询，渲染成独立查询行，
+                # 让 knowledge_base 节点按 queries 直接检索（不带前缀）。
+                lines.append(source.ref)
+            else:
+                lines.append(f"- {source.kind}: {source.ref}{suffix}")
 
     # 机器可读规格：单行 JSON 注释，引擎检索词提取会跳过 # 开头行
     spec_json = json.dumps(

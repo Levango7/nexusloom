@@ -284,8 +284,9 @@ def project_result(
             if isinstance(row, dict)
         )
     else:
-        # v1 源归因：能力面把 text/file/url 源路由进流水线（接地/直取），
-        # kb 源尚未接入生成路径，故不列入。逐源内容级归因留待后续版本。
+        # v1 源归因：能力面把 text/file/url/kb 源路由进流水线
+        # （接地/直取/知识库检索），投影据 spec 列出这些源。
+        # 逐源内容级归因留待后续版本。
         rows = tuple(
             SourceUsed(
                 source_id=str(source.id or f"s{i + 1}"),
@@ -293,7 +294,7 @@ def project_result(
                 ref=str(source.ref or ""),
             )
             for i, source in enumerate(spec.sources)
-            if source.kind in ("text", "file", "url")
+            if source.kind in ("text", "file", "url", "kb")
         )
 
     if status == "done":

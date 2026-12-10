@@ -160,3 +160,28 @@ def test_feedback_accepted_under_v2():
                             feedback=["补成本拆解", "加风险表"]))
     assert spec.feedback == ("补成本拆解", "加风险表")
 
+
+def test_kb_source_routes_to_capability_kb():
+    from loom_core.capability import parse_spec
+    from loom_core.capability_submit import _route_pipeline
+
+    spec = parse_spec(_spec(sources=[
+        {"kind": "kb", "ref": "配额策略", "id": "k1"}]))
+
+    class _Orch:
+        config = None
+
+    assert _route_pipeline(spec, _Orch()) == "capability-kb"
+    # 无 kb 源时仍走默认 docgen
+    plain = parse_spec(_spec())
+    assert _route_pipeline(plain, _Orch()) == "docgen"
+
+
+def test_kb_source_renders_as_clean_query_line():
+    doc = spec_to_query(_spec(sources=[
+        {"kind": "kb", "ref": "配额策略", "id": "k1"}]))
+    assert "配额策略" in doc
+    # kb ref 渲染成独立查询行（不带 "- kb: " 前缀），
+    # 让 knowledge_base 节点按 queries 直接检索
+    assert "- kb: 配额策略" not in doc
+

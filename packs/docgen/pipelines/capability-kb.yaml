@@ -1,0 +1,69 @@
+# 能力面 kb 源专用流水线：检索已有知识库 → 接地写作 → 质检 → 排版 → 落盘
+#
+# 与 kb-docgen 的区别：kb-docgen 先 ingest 建库（index_and_search），
+# 本流水线只 search —— 能力面的 kb 源是「对宿主已建好的知识库发起查询」，
+# 不负责索引。库为空时检索无命中，writer 如实降级，不假装接地。
+#
+# 输入文档的查询行（主题 + kb 源 ref）由 knowledge_base 节点按 queries 检索。
+_name: capability-kb
+_version: "1.0"
+description: 知识库查询接地文档生成（能力面 kb 源专用）
+
+defaults:
+  parallelism:
+    mode: single
+    max_workers: 1
+
+agents:
+  - name: knowledge_base
+    version: "1.0"
+    timeout: 300
+    dependencies: []
+    config:
+      action: search
+      db_path: knowledge_base.db
+      embedder: auto
+      top_k: 6
+
+  - name: writer
+    version: "2.0"
+    timeout: 300
+    dependencies: ["knowledge_base"]
+    config:
+      prompt_profile: generic-tech
+
+  # 质量尾（含 fact_checker 这一档）来自共享片段 _quality-tail.yaml。
+  # 本地语料场景下核查的对照物就是语料本身，交给 knowledge_base 做，
+  # 故与 docgen 同一选择：fact_check: false。
+  - name: quality_tail
+    call: _quality-tail
+    dependencies: ["writer"]
+    inputs:
+      fact_check: false
+
+topology:
+  type: dag
+  levels:
+    - [knowledge_base]
+    - [writer]
+    - [quality_tail]
+
+  edges:
+    - [knowledge_base, writer]
+    - [writer, quality_tail]
+
+pipeline:
+  timeout: 600
+  retry:
+    max_attempts: 2
+    backoff: exponential
+    initial_delay: 1
+  circuit_breaker:
+    enabled: true
+    failure_threshold: 5
+    recovery_timeout: 60
+  checkpoint:
+    enabled: true
+    dir: checkpoints
+    keep_on_success: false
+  fail_fast: false

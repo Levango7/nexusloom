@@ -95,7 +95,7 @@ def test_deadline_exceeded_is_fail():
     assert any(c.name == "deadline" and c.result == "fail" for c in res.checks)
 
 
-def test_sources_used_routes_text_file_url_and_skips_kb(tmp_path):
+def test_sources_used_routes_all_source_kinds(tmp_path):
     root = tmp_path
     (root / "a.md").write_text("资料", encoding="utf-8")
     res = project_result(spec(sources=[
@@ -105,9 +105,9 @@ def test_sources_used_routes_text_file_url_and_skips_kb(tmp_path):
         {"kind": "kb", "ref": "知识库查询", "id": "k1"},
     ]), task(), allowed_source_roots=[root])
     kinds = {row.kind for row in res.sources_used}
-    assert kinds == {"text", "file", "url"}
+    assert kinds == {"text", "file", "url", "kb"}
     ids = {row.source_id for row in res.sources_used}
-    assert "f1" in ids and "u1" in ids and "k1" not in ids
+    assert "f1" in ids and "u1" in ids and "k1" in ids
 
 
 def test_sources_used_explicit_injection_wins():

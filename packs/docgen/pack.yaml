@@ -24,6 +24,7 @@ pipelines:
   - docgen-review
   - docreq
   - kb-docgen
+  - capability-kb
   - office-daily-report
   - demo
 quality_profiles:

@@ -1192,7 +1192,10 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4147 个测试本机全绿**（`4147 passed, 26 skipped, 6 deselected`，2026-12-09 按 +14 条
+**4150 个测试本机全绿**（`4150 passed, 26 skipped, 6 deselected`，2026-12-10 按 +3 条
+（kb 源接入：kb 源路由 capability-kb / kb ref 渲染为干净查询行 / kb 源端到端接地成稿）
+自 4147/26 推为；当前收集 4176（Linux CI 4175，预算内）；
+2026-12-09 按 +14 条
 （生成导向层 7 条：type→prompt profile 覆盖 / LOOM_SPEC_JSON 往返 / 不污染检索词 /
 writer 指令构建 / writer 素材构建 / 输入规格读取 / 模板加载 —— PR #170 合并时未记账，
 本批一并补记；v2 精修回路 7 条：feedback 指令注入 / feedback 渲染往返 / v1 下 feedback
