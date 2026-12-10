@@ -114,3 +114,89 @@ def test_temp_file_kept_without_wait():
     target = Path(orch.calls[0]["input_file"])
     assert target.exists()
     target.unlink()
+
+
+class _FakeStatus:
+    value = "done"
+
+
+class _FakeTask:
+    def __init__(self, task_id, content):
+        self.id = task_id
+        self.status = _FakeStatus()
+        self.output_content = content
+        self.output_path = f"out/{task_id}.md"
+        self.awaiting_approval = None
+
+
+class _RefineOrch:
+    """按队列返回任务，模拟自动精修的多轮运行。"""
+
+    def __init__(self, queue):
+        self.config = {"default_pipeline": "docgen"}
+        self.queue = list(queue)
+        self.calls = []
+
+    def run_plan(self, plan, input_file="", task_id="", wait=False, owner=""):
+        self.calls.append({
+            "task_id": task_id, "wait": wait, "owner": owner,
+            "input_file": input_file,
+            "text": Path(input_file).read_text(encoding="utf-8"),
+        })
+        return self.queue.pop(0)
+
+
+def test_auto_refinement_loop_improves_and_returns_best(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOOM_STATE_DIR", str(tmp_path / "state"))
+    # 首轮缺 must_cover → fail；第二轮补上 → pass
+    orch = _RefineOrch([
+        _FakeTask("round-0", "只有正文"),
+        _FakeTask("round-1", "包含成本拆解的正文"),
+    ])
+    job_id = cs.submit_spec(
+        orch,
+        spec(schema_version=3,
+             constraints={"must_cover": ["成本"],
+                          "max_refinements": 1}),
+        wait=True, parse_plan=fake_parse, declaration_of=no_decl)
+    assert job_id == "round-1"
+    assert len(orch.calls) == 2
+    # 第二轮输入带 feedback（首轮失败项）
+    assert "LOOM_SPEC_JSON" in orch.calls[1]["text"]
+    import json
+
+    payload = json.loads(
+        [ln for ln in orch.calls[1]["text"].split("\n")
+         if ln.startswith(cs.SPEC_JSON_MARKER)][0][len(cs.SPEC_JSON_MARKER):])
+    assert payload["feedback"], "第二轮应带精修反馈"
+    # refinements 侧文件落盘
+    from loom_core.state_paths import state_root
+
+    ref_path = state_root() / "capability" / "round-1.refinements.json"
+    rounds = json.loads(ref_path.read_text(encoding="utf-8"))
+    assert [r["round"] for r in rounds] == [0, 1]
+    assert rounds[0]["verdict"] == "pass_with_warnings"
+    assert rounds[1]["verdict"] == "pass"
+
+
+def test_no_auto_refinement_when_max_refinements_zero():
+    orch = _RefineOrch([_FakeTask("round-0", "正文")])
+    job_id = cs.submit_spec(
+        orch, spec(schema_version=3,
+                   constraints={"must_cover": ["成本"],
+                                "max_refinements": 0}),
+        wait=True, parse_plan=fake_parse, declaration_of=no_decl)
+    assert job_id == "round-0"
+    assert len(orch.calls) == 1
+
+
+def test_auto_refinement_stops_at_pass():
+    # 首轮即 pass，不再触发第二轮
+    orch = _RefineOrch([_FakeTask("round-0", "包含成本拆解的正文")])
+    job_id = cs.submit_spec(
+        orch, spec(schema_version=3,
+                   constraints={"must_cover": ["成本"],
+                                "max_refinements": 2}),
+        wait=True, parse_plan=fake_parse, declaration_of=no_decl)
+    assert job_id == "round-0"
+    assert len(orch.calls) == 1

@@ -18,6 +18,7 @@ import contextlib
 import json
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +173,8 @@ def _spec_json(spec: DocumentSpec, roots: Sequence[Path]) -> dict[str, Any]:
             cons["must_cover"] = list(constraints.must_cover)
         if constraints.must_avoid:
             cons["must_avoid"] = list(constraints.must_avoid)
+        if constraints.max_refinements:
+            cons["max_refinements"] = constraints.max_refinements
         if cons:
             payload["constraints"] = cons
     if spec.sources:
@@ -249,6 +252,70 @@ def spec_to_query(raw_spec: Any, *, available_formats: Sequence[str] | None = No
                         allowed_source_roots=allowed_source_roots)
 
 
+_VERDICT_RANK = {"pass": 2, "pass_with_warnings": 1, "fail": 0}
+
+
+def _task_payload_from(task: Any) -> dict:
+    """把 PipelineTask 投影成 project_result 可读的最小载荷。"""
+    status = getattr(task, "status", None)
+    status_value = getattr(status, "value", status)
+    return {
+        "id": getattr(task, "id", ""),
+        "status": str(status_value or ""),
+        "output_content": getattr(task, "output_content", "") or "",
+        "output_path": getattr(task, "output_path", "") or "",
+        "awaiting_approval": getattr(task, "awaiting_approval", None),
+        "artifacts": [],
+    }
+
+
+def _project(orch: Any, raw_spec: Any, task: Any,
+             roots: Sequence[Path]) -> Any:
+    """投影一次运行的结果（仅取 verdict/checks 决策用）。"""
+    from .capability_result import project_result
+
+    return project_result(raw_spec, _task_payload_from(task),
+                          allowed_source_roots=list(roots))
+
+
+def _feedback_from_checks(checks: Sequence[Any]) -> list[str]:
+    """把失败/告警的检查项转成精修反馈指令。"""
+    feedback: list[str] = []
+    for check in checks:
+        result = getattr(check, "result", "pass")
+        if result not in ("fail", "warn"):
+            continue
+        name = getattr(check, "name", "约束")
+        detail = getattr(check, "detail", "") or ""
+        threshold = getattr(check, "threshold", "")
+        actual = getattr(check, "actual", "")
+        line = f"{name} 未达标（{result}）"
+        if threshold:
+            line += f"：要求 {threshold}"
+        if actual:
+            line += f"，实际 {actual}"
+        if detail:
+            line += f"（{detail}）"
+        feedback.append(line)
+    return feedback
+
+
+def _refinements_path(job_id: str) -> Path:
+    from .state_paths import state_root
+
+    return state_root() / "capability" / f"{job_id}.refinements.json"
+
+
+def _store_refinements(job_id: str, rounds: list[dict]) -> None:
+    path = _refinements_path(job_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rounds, ensure_ascii=False),
+                        encoding="utf-8")
+    except OSError:
+        pass
+
+
 def submit_spec(
     orch: Any,
     raw_spec: Any,
@@ -264,6 +331,12 @@ def submit_spec(
 
     `parse_plan` / `declaration_of` 是测试与装配层的注入点；生产默认走
     Scheduler().parse 与 input_schema.declaration。
+
+    v3 自动精修回路（2026-12-10）：`wait=True` 且
+    `constraints.max_refinements > 0` 时，首轮 verdict 为
+    fail/pass_with_warnings 则带上一轮失败项作为 feedback 自动再生，
+    有界 N 轮（≤3），返回最好一轮的 job_id。每轮反馈不改写 canonical
+    spec（spec_hash 对调用方恒定），只记进 refinements 侧文件。
     """
     roots = (list(allowed_source_roots) if allowed_source_roots is not None
              else _allowed_source_roots(orch))
@@ -277,6 +350,56 @@ def submit_spec(
         raise ValueError(
             f"pipeline {pipeline!r} 声明了类型化输入：能力面 v1 只支持自由文本入口（需适配层）")
 
+    max_refinements = int(
+        (spec.constraints.max_refinements
+         if spec.constraints else 0) or 0)
+    task = _run_once(orch, plan, spec, roots, owner, wait)
+    if not (wait and max_refinements > 0):
+        return str(getattr(task, "id", ""))
+
+    # 自动精修回路
+    best_task = task
+    best_result = _project(orch, raw_spec, task, roots)
+    best_verdict = best_result.verdict
+    refinements: list[dict] = [{
+        "round": 0,
+        "verdict": best_verdict,
+        "checks": [c.name for c in best_result.checks],
+    }]
+    cur_spec = spec
+    no_improve = 0
+    for round_index in range(1, max_refinements + 1):
+        if best_verdict == "pass":
+            break
+        feedback = _feedback_from_checks(best_result.checks)
+        if not feedback:
+            break
+        cur_spec = replace(cur_spec, feedback=tuple(feedback))
+        task = _run_once(orch, plan, cur_spec, roots, owner, wait=True)
+        result = _project(orch, raw_spec, task, roots)
+        refinements.append({
+            "round": round_index,
+            "verdict": result.verdict,
+            "feedback": feedback,
+            "checks": [c.name for c in result.checks],
+        })
+        if _VERDICT_RANK.get(result.verdict, 0) >= _VERDICT_RANK.get(
+                best_verdict, 0):
+            best_task, best_result = task, result
+            best_verdict = result.verdict
+            no_improve = 0
+        else:
+            no_improve += 1
+            if no_improve >= 2:
+                break
+    _store_refinements(str(getattr(best_task, "id", "")), refinements)
+    return str(getattr(best_task, "id", ""))
+
+
+def _run_once(orch: Any, plan: Any, spec: DocumentSpec,
+              roots: Sequence[Path], owner: str,
+              wait: bool) -> Any:
+    """跑一次流水线（渲染 → run_plan），返回 PipelineTask。"""
     task_id = new_task_id()
     input_file = Path(tempfile.gettempdir()) / f"task_{task_id}.md"
     input_file.write_text(_render_spec(spec, allowed_source_roots=roots),
@@ -291,4 +414,4 @@ def submit_spec(
     if wait:
         with contextlib.suppress(OSError):
             input_file.unlink()
-    return str(getattr(task, "id", task_id))
+    return task

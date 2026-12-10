@@ -42,6 +42,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `must_avoid` | str[]，同 `must_cover` 规则 |
 | `budget` | `{currency, max}`；`currency` 三个大写字母（如 `CNY`）；`max` 数值 >0 |
 | `deadline_seconds` | 正整数 1–86400（墙钟上限） |
+| `max_refinements` | 整数 0–3，缺省 `0`（不自动精修）。`>0` 且 `wait=True` 时开启自动精修回路：首轮 verdict 为 fail/pass_with_warnings 则带上一轮失败项作为 feedback 自动再生，有界 N 轮，返回最好一轮。每轮反馈不改写 canonical spec（`spec_hash` 对调用方恒定），只记进 `refinements` |
 | `formats` | 非空子集：`md` `html` `docx` `pdf` `xlsx` `pptx`；不重复；缺省 `["md"]`；`md` 恒可用；装配层传入 `available_formats` 时按可用集 fail-closed（缺 render extra 整体拒绝，不静默降级），未传时只校验闭集（引擎内核不 import 文档层，可用性探测在装配层） |
 
 ### 1.3 sources
@@ -78,6 +79,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `artifacts` | `[{name, mime, bytes, sha256, path?}]` |
 | `generation_record.sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]` |
 | `generation_record.section_attributions` | `[{section, sources: [source_id...], attributed: bool}]`；`attributed=false` 表示该节由 LLM 重构生成、无确定性段→源映射（如实标记，不猜） |
+| `generation_record.refinements` | `[{round, verdict, feedback: [str...], checks: [name...]}]`；自动精修回路（`max_refinements>0`）每轮一行，`round: 0` 是首轮（无 feedback）。未开启回路时为空 |
 | `generation_record.checks` | `[{name, kind: deterministic\|semantic, result: pass\|fail\|warn, threshold?, actual?, evidence?}]` |
 | `generation_record.uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
 | `errors` | failed 时 `[{reason_code, message, recoverable}]`；`reason_code` 为闭集 |
@@ -137,6 +139,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 - 能力名 `document`，版本 = `schema_version`。破坏性变更升版本，旧版至少保留一个周期。
 - 未知字段拒绝是 v1 纪律；新增可选字段也必须升版本（否则旧服务端会误拒）。
 - **v1 → v2 过渡（2026-12-09）**：`schema_version` 接受 `1` 或 `2`；`2` 新增可选 `feedback` 字段（精修回路）。`1` 与 `2` 的其余字段语义不变；`feedback` 在 `1` 下被拒（未知字段）。过渡期结束后 `1` 弃用，届时再升 `3`。
+- **v2 → v3 过渡（2026-12-10）**：`schema_version` 接受 `1`/`2`/`3`；`3` 新增可选 `constraints.max_refinements`（自动精修回路）。`1`/`2` 下显式出现 `max_refinements` 仍拒绝（未知字段）。结果面 `capability.version` 2→3 增 `section_attributions`/`refinements`。
 - 内部字段（节点名/锁指纹/DAG 等）不进 `DocumentResult` 的承诺面；运维面接口随时可变。
 - 任何「生成保证」性质的措辞（如"一定会覆盖"）禁止出现在本文档——只承诺**检查与呈现**。
 
