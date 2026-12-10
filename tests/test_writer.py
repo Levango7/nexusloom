@@ -819,7 +819,8 @@ class TestFillSection:
     def test_no_paragraphs_returns_empty(self, tmp_path):
         w = _make_writer(tmp_path)
         filled = w._fill_section({"keywords": ["k"]}, [{"text": "short"}])
-        assert filled == {"paragraphs": [], "references": []}
+        assert filled == {"paragraphs": [], "references": [],
+                          "source_ids": []}
 
 
 class TestSemanticRank:

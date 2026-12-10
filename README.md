@@ -1192,7 +1192,11 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4150 个测试本机全绿**（`4150 passed, 26 skipped, 6 deselected`，2026-12-10 按 +3 条
+**4155 个测试本机全绿**（`4155 passed, 26 skipped, 6 deselected`，2026-12-10 按 +5 条
+（段级源归因：fill_section 记录 source_id / build_from_kb 段归因 /
+build_from_articles 段归因 / 投影取 writer 段归因 / 无归因时为空）
+自 4150/26 推为；当前收集 4181（Linux CI 4180，预算内）；
+2026-12-10 按 +3 条
 （kb 源接入：kb 源路由 capability-kb / kb ref 渲染为干净查询行 / kb 源端到端接地成稿）
 自 4147/26 推为；当前收集 4176（Linux CI 4175，预算内）；
 2026-12-09 按 +14 条

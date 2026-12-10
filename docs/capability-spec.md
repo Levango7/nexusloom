@@ -77,6 +77,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `spec_hash` | 服务端重算的规格指纹（与提交方算的逐字节相等才受理） |
 | `artifacts` | `[{name, mime, bytes, sha256, path?}]` |
 | `generation_record.sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]` |
+| `generation_record.section_attributions` | `[{section, sources: [source_id...], attributed: bool}]`；`attributed=false` 表示该节由 LLM 重构生成、无确定性段→源映射（如实标记，不猜） |
 | `generation_record.checks` | `[{name, kind: deterministic\|semantic, result: pass\|fail\|warn, threshold?, actual?, evidence?}]` |
 | `generation_record.uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
 | `errors` | failed 时 `[{reason_code, message, recoverable}]`；`reason_code` 为闭集 |

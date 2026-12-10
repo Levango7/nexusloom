@@ -127,6 +127,28 @@ def test_sections_unit_counts_markdown_headings():
     assert res.verdict == "pass_with_warnings"
 
 
+def test_section_attributions_projected_from_writer_result():
+    res = project_result(spec(), task(result={
+        "writer": {
+            "status": "ok",
+            "section_attributions": [
+                {"section": "概念原理", "sources": ["s1"], "attributed": True},
+                {"section": "总结", "sources": [], "attributed": False},
+            ],
+        }
+    }))
+    assert len(res.section_attributions) == 2
+    assert res.section_attributions[0].section == "概念原理"
+    assert res.section_attributions[0].sources == ("s1",)
+    assert res.section_attributions[0].attributed is True
+    assert res.section_attributions[1].attributed is False
+
+
+def test_section_attributions_empty_when_absent():
+    res = project_result(spec(), task())
+    assert res.section_attributions == ()
+
+
 def test_invalid_spec_rejected():
     with pytest.raises(SpecValidationError):
         project_result(spec(type="nope"), task())
