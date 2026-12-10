@@ -49,7 +49,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | 字段 | 规则 |
 |---|---|
 | `kind` | `file` `url` `text` `kb`（闭集） |
-| `ref` | kind 决定语义：`file`=挂载根内相对路径（见 §4 决策 2）；`url`=http(s) 绝对地址；`text`=内联文本（≤100k 字符）；`kb`=知识库查询（≤200 字符） |
+| `ref` | kind 决定语义：`file`=挂载根内相对路径（见 §4 决策 2）；`url`=http(s) 绝对地址；`text`=内联文本（≤100k 字符）；`kb`=对宿主已建知识库的查询（≤200 字符，走 `capability-kb` 流水线检索，不负责索引） |
 | `id` | 可选，`[A-Za-z0-9_-]{1,32}`，同一 spec 内唯一；缺省按序编号 |
 | `note` | 可选，≤200 字符 |
 | `required` | bool，缺省 `false`；`true` 且不可用 ⇒ 整体 fail，不降级 |
@@ -91,9 +91,9 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   `approval_required` → `pass_with_warnings`（约束未裁决）；`failed` → `fail`。
 - **artifacts** 只投影落盘交付物（`kind=deliverable`，缺则按 `output_path` 补）；
   节点级 artifact 属运行时内部，不进能力结果。
-- **sources_used**：能力面把 `text`/`file`/`url` 源路由进生成路径
-  （text 内联、file 落盘读取、url 交 fetcher 直取），投影据 spec 列出这些源；
-  `kb` 源尚未接入生成路径，不列入。逐源内容级归因（哪段文字来自哪条源）
+- **sources_used**：能力面把 `text`/`file`/`url`/`kb` 源路由进生成路径
+  （text 内联、file 落盘读取、url 交 fetcher 直取、kb 交知识库检索），
+  投影据 spec 列出这些源。逐源内容级归因（哪段文字来自哪条源）
   留待后续版本；显式注入 `sources_used` 仍优先。
 - **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
 
