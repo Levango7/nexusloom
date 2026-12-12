@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from artesian.fast_json import dumps as _fast_dumps
 from artesian.fast_json import loads as _fast_loads
@@ -1186,13 +1187,25 @@ class WriterAgent(BaseAgent):
         }
 
     def _load_prompt_template(self, profile_name: str) -> dict:
-        """从 pipelines/prompts/ 加载 YAML prompt 模板"""
+        """从 pipelines/prompts/ 加载 YAML prompt 模板（名字与路径双白名单）"""
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", profile_name or ""):
+            # spec JSON 来自输入文档（用户可控文本），只接受安全文件名。
+            self.log_warning(f"非法 prompt profile 名: {profile_name!r}，使用内置默认")
+            return {}
         cached = self._prompt_template_cache.get(profile_name)
         if cached is not None:
             return cached  # type: ignore[no-any-return]
 
-        yaml_path = next((d / f"{profile_name}.yaml" for d in self._prompts_dirs
-                          if (d / f"{profile_name}.yaml").exists()), None)
+        yaml_path = None
+        for directory in self._prompts_dirs:
+            try:
+                base = Path(directory).resolve()
+                cand = (base / f"{profile_name}.yaml").resolve()
+            except OSError:
+                continue
+            if base in cand.parents and cand.is_file():
+                yaml_path = cand
+                break
         if yaml_path is None:
             self.log_warning(f"Prompt 模板不存在: {profile_name}.yaml（搜索 {self._prompts_dirs}），使用内置默认")
             return {}
@@ -1286,7 +1299,18 @@ class WriterAgent(BaseAgent):
                     "source_id": sid,
                     "text": str(source["content"]),
                 })
+            elif kind == "file" and source.get("content"):
+                # 新式能力面规格：文件内容由引擎在提交时物化并内联，
+                # writer 不再从 spec 拿路径去打开任意文件（消除任意读取/TOCTOU）。
+                articles.append({
+                    "title": f"资料 {sid}",
+                    "url": "",
+                    "source": "spec-file",
+                    "source_id": sid,
+                    "text": str(source["content"]),
+                })
             elif kind == "file" and source.get("local_path"):
+                # 兼容旧式输入（升级前提交的 spec 仍可能带路径）。
                 articles.append({
                     "title": f"资料 {sid}",
                     "url": "",

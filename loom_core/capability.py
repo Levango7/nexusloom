@@ -342,12 +342,17 @@ def _parse_constraints(value: Any, errors: list[dict[str, str]],
                        max_refinements=int(max_refinements))
 
 
-def _file_ref_ok(ref: str, roots: Sequence[Path] | None) -> bool:
+def resolve_file_ref(ref: str, roots: Sequence[Path] | None) -> Path | None:
+    """把 file 源 ref 解析为 roots 内的绝对路径；越界/绝对路径/无 roots ⇒ None。
+
+    校验（parse）与物化（materialize）共用这一处解析，避免两套 containment
+    逻辑各自演化——安全边界只写一次。
+    """
     if not roots:
-        return False
+        return None
     rel = Path(ref)
     if rel.is_absolute() or PureWindowsPath(ref).is_absolute():
-        return False
+        return None
     for root in roots:
         try:
             base = Path(root).resolve()
@@ -355,8 +360,12 @@ def _file_ref_ok(ref: str, roots: Sequence[Path] | None) -> bool:
         except OSError:
             continue
         if cand == base or base in cand.parents:
-            return True
-    return False
+            return cand
+    return None
+
+
+def _file_ref_ok(ref: str, roots: Sequence[Path] | None) -> bool:
+    return resolve_file_ref(ref, roots) is not None
 
 
 def _parse_sources(value: Any, errors: list[dict[str, str]],

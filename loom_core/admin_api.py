@@ -1839,8 +1839,13 @@ class AdminHandler(BaseHTTPRequestHandler):
             return self._json({"error": "body 必须是 JSON 对象"}, 400)
         wait = bool(payload.get("wait", False))
         from .capability import SpecValidationError, spec_hash
-        from .capability_submit import submit_spec
+        from .capability_submit import effective_source_roots, submit_spec
 
+        roots = effective_source_roots(self.orch)
+        try:
+            digest = spec_hash(payload.get("spec"), allowed_source_roots=roots)
+        except SpecValidationError as e:
+            return self._json(e.to_dict(), 400)
         try:
             job_id = submit_spec(self.orch, payload.get("spec"),
                                  owner=self._principal().id, wait=wait)
@@ -1852,8 +1857,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             _logger.exception("[AdminAPI] capability submit failed: %s", e)
             return self._json({"error": "capability submit failed"}, 500)
         self._store_capability_spec(job_id, payload.get("spec"))
-        self._json({"job_id": job_id, "spec_hash": spec_hash(payload.get("spec")),
-                    "waited": wait})
+        self._json({"job_id": job_id, "spec_hash": digest, "waited": wait})
 
     def _capability_spec_path(self, job_id: str) -> Path:
         """能力面 spec 落盘路径：state_root()/capability/<job_id>.json（A 方案）。"""
@@ -1917,11 +1921,19 @@ class AdminHandler(BaseHTTPRequestHandler):
                     refinements_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             refinements = None
+        source_report = None
+        try:
+            from .capability_sources import load_source_report
+
+            source_report = load_source_report(job_id)
+        except Exception as e:  # noqa: BLE001
+            _logger.warning("[AdminAPI] capability 源报告读取失败 %s: %s", job_id, e)
         try:
             result = project_result(
                 raw_spec, self._task_payload(task), delivery=delivery,
                 allowed_source_roots=_allowed_source_roots(self.orch),
-                refinements=refinements)
+                refinements=refinements,
+                source_report=source_report)
         except Exception as e:  # noqa: BLE001
             _logger.warning("[AdminAPI] capability 投影失败 %s: %s", job_id, e)
             return self._json({"error": "projection failed"}, 500)
