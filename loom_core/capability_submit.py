@@ -23,6 +23,13 @@ from pathlib import Path
 from typing import Any
 
 from .capability import DocumentSpec, _file_ref_ok, parse_spec
+from .capability_sources import (
+    SourceReport,
+    materialize_sources,
+    report_to_dict,
+    resolve_source_roots,
+    store_source_report,
+)
 from .ids import new_task_id
 from .input_schema import declaration as _declaration
 
@@ -113,6 +120,17 @@ def _allowed_source_roots(orch: Any) -> list[Path]:
     return roots
 
 
+def effective_source_roots(orch: Any,
+                           explicit: Sequence[str | Path] | None = None) -> list[Path]:
+    """源根优先级：显式参数 > orch.config 的 capability.allowed_source_roots > 环境变量。"""
+    if explicit is not None:
+        return [Path(p) for p in explicit]
+    roots = _allowed_source_roots(orch)
+    if roots:
+        return roots
+    return list(resolve_source_roots())
+
+
 def _ingest_source(source: Any, roots: Sequence[Path]) -> dict[str, Any]:
     """把一条 Source 转成 LOOM_SPEC_JSON 里的可摄取描述。
 
@@ -131,8 +149,10 @@ def _ingest_source(source: Any, roots: Sequence[Path]) -> dict[str, Any]:
         out["content"] = source.ref[:_MAX_INLINE_SOURCE_CHARS]
     elif source.kind == "file" and _file_ref_ok(source.ref, roots):
         for root in roots:
-            cand = (Path(root).resolve() / source.ref).resolve()
-            if cand == Path(root).resolve() or Path(root).resolve() in cand.parents:
+            base = Path(root).resolve()
+            cand = (base / source.ref).resolve()
+            # 不存在的文件不交给流水线（否则 writer 拿的是坏路径）。
+            if cand.is_file() and (cand == base or base in cand.parents):
                 out["local_path"] = str(cand)
                 break
     return out
@@ -270,12 +290,13 @@ def _task_payload_from(task: Any) -> dict:
 
 
 def _project(orch: Any, raw_spec: Any, task: Any,
-             roots: Sequence[Path]) -> Any:
+             roots: Sequence[Path], report: SourceReport) -> Any:
     """投影一次运行的结果（仅取 verdict/checks 决策用）。"""
     from .capability_result import project_result
 
     return project_result(raw_spec, _task_payload_from(task),
-                          allowed_source_roots=list(roots))
+                          allowed_source_roots=list(roots),
+                          source_report=report_to_dict(report))
 
 
 def _feedback_from_checks(checks: Sequence[Any]) -> list[str]:
@@ -316,6 +337,15 @@ def _store_refinements(job_id: str, rounds: list[dict]) -> None:
         pass
 
 
+def _store_capability_report(job_id: str, spec: DocumentSpec,
+                             report: SourceReport) -> None:
+    """落盘源报告（无源则跳过）；失败不阻断提交，结果端会记 missing_source。"""
+    if not spec.sources:
+        return
+    with contextlib.suppress(OSError):
+        store_source_report(job_id, report)
+
+
 def submit_spec(
     orch: Any,
     raw_spec: Any,
@@ -323,9 +353,9 @@ def submit_spec(
     owner: str = "",
     wait: bool = False,
     available_formats: Sequence[str] | None = None,
+    allowed_source_roots: Sequence[str | Path] | None = None,
     parse_plan: Callable[[str], Any] | None = None,
     declaration_of: Callable[[Any], dict[str, Any]] | None = None,
-    allowed_source_roots: Sequence[Path] | None = None,
 ) -> str:
     """提交一份文档规格，返回 job_id。
 
@@ -337,11 +367,15 @@ def submit_spec(
     fail/pass_with_warnings 则带上一轮失败项作为 feedback 自动再生，
     有界 N 轮（≤3），返回最好一轮的 job_id。每轮反馈不改写 canonical
     spec（spec_hash 对调用方恒定），只记进 refinements 侧文件。
+
+    源物化（2026-12-13）：file/text 在提交时读入并校验（sha256/bytes/数字集合），
+    报告落盘到 state_root()/capability/<job_id>.sources.json；url/kb 记 delegated
+    不归因。required 的 file/text 物化失败 ⇒ 整体拒绝。
     """
-    roots = (list(allowed_source_roots) if allowed_source_roots is not None
-             else _allowed_source_roots(orch))
+    roots = effective_source_roots(orch, allowed_source_roots)
     spec = parse_spec(raw_spec, available_formats=available_formats,
                       allowed_source_roots=roots)
+    report = materialize_sources(spec, roots)
     pipeline = _route_pipeline(spec, orch)
     parser = parse_plan or _scheduler_parse
     plan = parser(pipeline)
@@ -355,11 +389,13 @@ def submit_spec(
          if spec.constraints else 0) or 0)
     task = _run_once(orch, plan, spec, roots, owner, wait)
     if not (wait and max_refinements > 0):
-        return str(getattr(task, "id", ""))
+        job_id = str(getattr(task, "id", ""))
+        _store_capability_report(job_id, spec, report)
+        return job_id
 
     # 自动精修回路
     best_task = task
-    best_result = _project(orch, raw_spec, task, roots)
+    best_result = _project(orch, raw_spec, task, roots, report)
     best_verdict = best_result.verdict
     refinements: list[dict] = [{
         "round": 0,
@@ -376,7 +412,7 @@ def submit_spec(
             break
         cur_spec = replace(cur_spec, feedback=tuple(feedback))
         task = _run_once(orch, plan, cur_spec, roots, owner, wait=True)
-        result = _project(orch, raw_spec, task, roots)
+        result = _project(orch, raw_spec, task, roots, report)
         refinements.append({
             "round": round_index,
             "verdict": result.verdict,
@@ -392,8 +428,10 @@ def submit_spec(
             no_improve += 1
             if no_improve >= 2:
                 break
-    _store_refinements(str(getattr(best_task, "id", "")), refinements)
-    return str(getattr(best_task, "id", ""))
+    job_id = str(getattr(best_task, "id", ""))
+    _store_refinements(job_id, refinements)
+    _store_capability_report(job_id, spec, report)
+    return job_id
 
 
 def _run_once(orch: Any, plan: Any, spec: DocumentSpec,
