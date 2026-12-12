@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .capability import CAPABILITY, CAPABILITY_VERSION, DocumentSpec, parse_spec, spec_hash
+from .capability_sources import numbers_in, resolve_source_roots
 
 _MIME = {
     ".md": "text/markdown",
@@ -43,6 +44,8 @@ class SourceUsed:
     source_id: str
     kind: str
     ref: str
+    bytes: int | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,50 @@ def _check_deadline(
                         threshold=f"<= {limit}s", actual=duration), not ok)
 
 
+def _semantic_checks(
+    spec: DocumentSpec, text: str, source_report: dict[str, Any] | None
+) -> list[CheckResult]:
+    """语义接地检查（v1 最小闭环）：要点接地 + 数字接地。
+
+    只基于已物化源（file/text）的摘要判定；url/kb 由流水线消费，引擎不归因、
+    不做接地检查——不猜。两者都是软检查（warn），不改变交付状态。
+    """
+    if not source_report:
+        return []
+    rows = [row for row in (source_report.get("sources") or [])
+            if isinstance(row, dict) and row.get("status") == "used"]
+    if not rows:
+        return []
+    checks: list[CheckResult] = []
+
+    requirements = [item for item in (source_report.get("requirements") or [])
+                    if isinstance(item, dict)]
+    if requirements and spec.constraints and spec.constraints.must_cover:
+        missing = [str(item.get("item") or "") for item in requirements
+                   if not item.get("source_ids")]
+        checks.append(CheckResult(
+            name="requirement_grounding", kind="semantic",
+            result="warn" if missing else "pass",
+            threshold="每个必含要点至少命中一个已物化源",
+            detail=f"源中未检出：{missing}" if missing else None))
+
+    artifact_numbers = numbers_in(text)
+    if artifact_numbers:
+        grounded: set[str] = set()
+        for row in rows:
+            for number in row.get("numbers") or []:
+                grounded.add(str(number))
+        unmatched = [number for number in artifact_numbers if number not in grounded]
+        checks.append(CheckResult(
+            name="numeric_grounding", kind="semantic",
+            result="warn" if unmatched else "pass",
+            threshold="正文数字均可在已物化源中检出",
+            actual=len(unmatched),
+            detail=(f"未检出 {len(unmatched)} 个：{', '.join(unmatched[:5])}"
+                    if unmatched else None)))
+    return checks
+
+
 def _map_status(task: dict[str, Any]) -> tuple[str, tuple[ResultError, ...]]:
     raw = str(task.get("status") or "")
     if raw == "done":
@@ -314,17 +361,25 @@ def project_result(
     sources_used: Sequence[dict[str, Any]] | None = None,
     allowed_source_roots: Sequence[Path] | None = None,
     refinements: Sequence[dict[str, Any]] | None = None,
+    source_report: dict[str, Any] | None = None,
 ) -> DocumentResult:
     """把一次运行的可确定事实投影成能力面结果。
 
     `raw_spec` 是提交时的原始 spec（dict）：投影会重新校验并重算 spec_hash，
     与提交侧共用同一算法。`delivery` 提供 output_sha256/output_bytes/duration_sec
     这些运行账本字段；`sources_used` 由知晓源归因的编排层注入（引擎不记则不猜）。
-    `allowed_source_roots` 用于 file 源 containment 复验（与提交侧同口径）。
+    `allowed_source_roots` 用于 file 源 containment 复验（与提交侧同口径）；
+    缺省按 `LOOM_CAPABILITY_SOURCE_ROOTS` 解析。
+
+    `source_report` 是提交侧落盘的源报告（file/text 物化摘要）：给定后
+    sources_used 由它派生（file/text 只列 used 行，url/kb 列声明行），
+    并追加语义接地检查。
     """
     if not isinstance(task, dict):
         raise ValueError("task 载荷必须是对象")
-    spec = parse_spec(raw_spec, allowed_source_roots=allowed_source_roots)
+    roots = (list(allowed_source_roots) if allowed_source_roots
+             else list(resolve_source_roots()))
+    spec = parse_spec(raw_spec, allowed_source_roots=roots)
     status, errors = _map_status(task)
 
     text = str(task.get("output_content") or "")
@@ -334,6 +389,11 @@ def project_result(
         hard_fail = True
     if deadline_check is not None:
         checks.append(deadline_check)
+    checks.extend(_semantic_checks(spec, text, source_report))
+    if source_report is None and any(s.kind in ("file", "text") for s in spec.sources):
+        uncertainties.append(Uncertainty(
+            kind="missing_source",
+            detail="源归因报告缺失（旧作业或提交侧未落盘）"))
     if status == "approval_required":
         uncertainties.append(Uncertainty(
             kind="low_confidence",
@@ -354,7 +414,31 @@ def project_result(
             ),) + artifacts[1:]
 
     rows: tuple[SourceUsed, ...] = ()
-    if sources_used:
+    if source_report:
+        materialized = tuple(
+            SourceUsed(
+                source_id=str(row.get("source_id") or ""),
+                kind=str(row.get("kind") or ""),
+                ref=str(row.get("ref") or ""),
+                bytes=(row.get("bytes") if isinstance(row.get("bytes"), int)
+                       and not isinstance(row.get("bytes"), bool) else None),
+                sha256=str(row.get("sha256") or "") or None,
+            )
+            for row in (source_report.get("sources") or [])
+            if isinstance(row, dict) and row.get("status") == "used"
+        )
+        # url/kb 由流水线消费：保留声明行（kb 的段级归因见 section_attributions）。
+        declared = tuple(
+            SourceUsed(
+                source_id=str(source.id or f"s{i + 1}"),
+                kind=str(source.kind or ""),
+                ref=str(source.ref or ""),
+            )
+            for i, source in enumerate(spec.sources)
+            if source.kind in ("url", "kb")
+        )
+        rows = materialized + declared
+    elif sources_used:
         rows = tuple(
             SourceUsed(
                 source_id=str(row.get("source_id") or row.get("id") or ""),
@@ -390,8 +474,7 @@ def project_result(
         job_id=str(task.get("id") or ""),
         status=status,
         verdict=verdict,
-        spec_hash=spec_hash(raw_spec,
-                            allowed_source_roots=allowed_source_roots),
+        spec_hash=spec_hash(raw_spec, allowed_source_roots=roots),
         artifacts=artifacts,
         sources_used=rows,
         section_attributions=_collect_section_attributions(task),

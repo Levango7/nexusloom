@@ -100,6 +100,20 @@ def test_capability_result_roundtrip(running):
         assert key in result, result
 
 
+def test_capability_result_carries_source_report(running):
+    """提交侧物化的源报告经 state 目录回读，进入 sources_used（2026-12-13 P1）。"""
+    base, _ = running
+    client = LoomClient(base, token=TOK_ADMIN)
+    payload = spec(sources=[{"kind": "text", "ref": "内联材料：成本 3500 元"}])
+    submitted = client._request("POST", "/api/capability/document",
+                                body={"spec": payload, "wait": False})
+    result = client._request("GET",
+                             f"/api/capability/document/{submitted['job_id']}")
+    assert [row["kind"] for row in result["sources_used"]] == ["text"]
+    assert result["sources_used"][0]["bytes"] == len("内联材料：成本 3500 元".encode())
+    assert result["sources_used"][0]["sha256"]
+
+
 def test_capability_result_unknown_job_is_404(running):
     base, _ = running
     client = LoomClient(base, token=TOK_ADMIN)
