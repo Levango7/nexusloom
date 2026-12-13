@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 from .input_schema import InputValidationError
 
 CAPABILITY = "document"
-CAPABILITY_VERSION = 3
+CAPABILITY_VERSION = 4
 
 DOC_TYPES = frozenset(
     {"report", "minutes", "guide", "summary", "proposal", "letter", "other"})
@@ -49,7 +49,7 @@ REVIEW_FLOOR_ENV = "LOOM_CAPABILITY_REVIEW_FLOOR"
 _TOP_KEYS = frozenset({
     "schema_version", "type", "topic", "title", "audience",
     "constraints", "sources", "review", "output_name", "metadata",
-    "feedback",
+    "feedback", "revision_of",
 })
 _AUDIENCE_KEYS = frozenset({"role", "level", "language", "tone"})
 _CONSTRAINT_KEYS = frozenset({
@@ -65,6 +65,7 @@ _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[A-Z]{2})?$")
 _OUTPUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _META_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_REVISION_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _MAX_SOURCES = 20
 _MAX_FEEDBACK_ITEMS = 50
@@ -153,6 +154,7 @@ class DocumentSpec:
     output_name: str | None = None
     metadata: dict[str, str] = field(default_factory=dict)
     feedback: tuple[str, ...] = ()
+    revision_of: str | None = None
 
 
 def _is_int(value: Any) -> bool:
@@ -463,6 +465,21 @@ def _parse_feedback(value: Any, errors: list[dict[str, str]]) -> tuple[str, ...]
     return tuple(out)
 
 
+def _parse_revision_of(value: Any, errors: list[dict[str, str]]) -> str | None:
+    """修订血缘：父 spec 的 spec_hash（`sha256:<64 hex>`）。"""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        errors.append({"field": "revision_of", "reason": "必须是字符串"})
+        return None
+    text = value.strip()
+    if not _REVISION_RE.match(text):
+        errors.append({"field": "revision_of",
+                       "reason": "必须是父 spec 的 spec_hash（sha256:<64 hex>）"})
+        return None
+    return text
+
+
 def _parse_output_name(value: Any, errors: list[dict[str, str]]) -> str | None:
     if value is None:
         return None
@@ -536,9 +553,9 @@ def parse_spec(payload: Any, *,
     version = payload.get("schema_version")
     if not _is_int(version):
         errors.append({"field": "schema_version", "reason": "必填整数"})
-    elif version not in (1, 2, 3):
+    elif version not in (1, 2, 3, 4):
         errors.append({"field": "schema_version",
-                       "reason": f"只认 1、2 或 3（实际 {version}）"})
+                       "reason": f"只认 1、2、3 或 4（实际 {version}）"})
 
     doc_type = payload.get("type")
     if not isinstance(doc_type, str):
@@ -562,17 +579,22 @@ def parse_spec(payload: Any, *,
     output_name = _parse_output_name(payload.get("output_name"), errors)
     metadata = _parse_metadata(payload.get("metadata"), errors)
     feedback = _parse_feedback(payload.get("feedback"), errors)
-    # 版本纪律：feedback 是 v2 字段，v1 下显式拒绝（旧服务端不误收）
-    if "feedback" in payload and version != 2:
+    revision_of = _parse_revision_of(payload.get("revision_of"), errors)
+    # 版本纪律：feedback 是 v2 字段（v4 为其超集），v1/v3 下显式拒绝
+    if "feedback" in payload and version not in (2, 4):
         errors.append({"field": "feedback",
-                       "reason": "仅 schema_version 2 支持（v1 请省略）"})
-    # max_refinements 是 v3 字段，v1/v2 下显式拒绝
+                       "reason": "仅 schema_version 2/4 支持（v1/v3 请省略）"})
+    # max_refinements 是 v3 字段（v4 为其超集），v1/v2 下显式拒绝
     constraints_raw = payload.get("constraints") or {}
     if (isinstance(constraints_raw, dict)
             and "max_refinements" in constraints_raw
-            and version != 3):
+            and version not in (3, 4)):
         errors.append({"field": "constraints.max_refinements",
-                       "reason": "仅 schema_version 3 支持（v1/v2 请省略）"})
+                       "reason": "仅 schema_version 3/4 支持（v1/v2 请省略）"})
+    # revision_of 是 v4 字段
+    if "revision_of" in payload and version != 4:
+        errors.append({"field": "revision_of",
+                       "reason": "仅 schema_version 4 支持（v1/v2/v3 请省略）"})
 
     if errors:
         raise SpecValidationError(errors)
@@ -582,5 +604,5 @@ def parse_spec(payload: Any, *,
         and not isinstance(version, bool) else 1,
         title=title, audience=audience, constraints=constraints,
         sources=sources, review=str(review), output_name=output_name,
-        metadata=metadata, feedback=feedback)
+        metadata=metadata, feedback=feedback, revision_of=revision_of)
 

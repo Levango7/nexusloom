@@ -1,4 +1,4 @@
-# 文档能力契约（DocumentSpec v1）
+# 文档能力契约（DocumentSpec v1–v4）
 
 nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事——给我一份文档规格，
 还我一份过质量门禁的产物 + 一份可追溯的生成记录 xor 一份可程序化分诊的失败。
@@ -10,7 +10,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 
 | 字段 | 类型 | 必填 | 规则与缺省 |
 |---|---|---|---|
-| `schema_version` | int | 是 | 恰好 `1`；其他值拒绝（不兼容未声明的形状） |
+| `schema_version` | int | 是 | `1`/`2`/`3`/`4`；其他值拒绝。v1 基线；v2 加 `feedback`；v3 加 `constraints.max_refinements`；v4 为超集（`feedback` + `max_refinements` + `revision_of`） |
 | `type` | enum | 是 | `report` `minutes` `guide` `summary` `proposal` `letter` `other`（闭集） |
 | `topic` | str | 是 | strip 后 1–500 字符；文档主题（不是检索词） |
 | `title` | str | 否 | strip 后 1–200 字符；缺省由引擎从 `topic` 定 |
@@ -20,7 +20,8 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门。**仅适用于能批准的宿主**；无人值守宿主用 `auto`（见 §4 决策 4） |
 | `output_name` | str | 否 | `[A-Za-z0-9._-]{1,100}`，不得含路径分隔符、不得为 `.`/`..`、不得含 `..` |
 | `metadata` | dict[str,str] | 否 | 调用方透传，进追溯不参与路由；≤20 键，键 ≤64 且 `[A-Za-z0-9._-]`，值 ≤500 |
-| `feedback` | str[] | 否 | 仅 `schema_version: 2`。精修回路：调用方透传的改进指令（如上次 `verdict` 失败项），≤50 条，每条 strip 后 1–200 字符；渲染进生成指令，不参与路由 |
+| `feedback` | str[] | 否 | 仅 `schema_version: 2/4`。精修回路：调用方透传的改进指令（如上次 `verdict` 失败项），≤50 条，每条 strip 后 1–200 字符；渲染进生成指令，不参与路由 |
+| `revision_of` | str | 否 | 仅 `schema_version: 4`。修订血缘：父 spec 的 `spec_hash`（`sha256:<64 hex>`）。子 spec 的 hash 因包含该字段而必然不同；结果原样回传，供「驳回→带反馈重交」追溯 |
 
 **未知字段一律拒绝**（严格模式）。拼错 `tpoic` 不能静默变成"没主题"。
 
@@ -74,8 +75,9 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `job_id` | 能力面作业 id（`run_id` 的对外别名） |
 | `status` | `done` `failed` `approval_required` |
 | `verdict` | `pass` `pass_with_warnings` `fail`；按 `constraints` 检查裁决 |
-| `capability` | `{"name": "document", "version": 3}` |
+| `capability` | `{"name": "document", "version": 4}` |
 | `spec_hash` | 服务端重算的规格指纹（与提交方算的逐字节相等才受理） |
+| `revision_of` | 父 spec 的 `spec_hash`（提交时给出才有；原样回传，构成修订链） |
 | `artifacts` | `[{name, mime, bytes, sha256, path?}]` |
 | `sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]`；file/text 行带物化摘要，`ref` 对 text 是 `<text:sha256前缀>`（不落原文），url/kb 是声明行 |
 | `section_attributions` | `[{section, sources: [source_id...], attributed: bool}]`；`attributed=false` 表示该节由 LLM 重构生成、无确定性段→源映射（如实标记，不猜） |

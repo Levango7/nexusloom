@@ -93,8 +93,8 @@ def test_non_object_spec_rejected(bad):
         parse_spec(bad)
 
 
-@pytest.mark.parametrize("bad", [None, 0, 4, "1", True])
-def test_schema_version_must_be_one_two_or_three(bad):
+@pytest.mark.parametrize("bad", [None, 0, 5, "1", True])
+def test_schema_version_must_be_one_to_four(bad):
     spec = minimal()
     if bad is None:
         spec.pop("schema_version")
@@ -103,8 +103,8 @@ def test_schema_version_must_be_one_two_or_three(bad):
     assert "schema_version" in err_fields(spec)
 
 
-@pytest.mark.parametrize("good", [1, 2, 3])
-def test_schema_version_accepts_one_two_three(good):
+@pytest.mark.parametrize("good", [1, 2, 3, 4])
+def test_schema_version_accepts_one_to_four(good):
     assert parse_spec(minimal(schema_version=good)).schema_version == good
 
 
@@ -283,7 +283,48 @@ def test_spec_hash_rejects_invalid_spec():
 
 def test_capability_identity():
     assert CAPABILITY == "document"
-    assert CAPABILITY_VERSION == 3
+    assert CAPABILITY_VERSION == 4
+
+
+# ─── 8. 修订血缘（v4） ──────────────────────────────────────
+
+_PARENT = "sha256:" + "a" * 64
+
+
+def test_v4_accepts_revision_of_and_superset_fields():
+    spec = parse_spec(minimal(schema_version=4, revision_of=_PARENT,
+                              feedback=["补成本拆解"],
+                              constraints={"max_refinements": 2}))
+    assert spec.revision_of == _PARENT
+    assert spec.feedback == ("补成本拆解",)
+    assert spec.constraints.max_refinements == 2
+
+
+def test_revision_of_is_v4_only():
+    for version in (1, 2, 3):
+        assert "revision_of" in err_fields(
+            minimal(schema_version=version, revision_of=_PARENT))
+
+
+@pytest.mark.parametrize("bad", ["sha256:short", "md5:" + "a" * 32,
+                                 "sha256:" + "g" * 64, 123])
+def test_revision_of_must_be_parent_spec_hash(bad):
+    assert "revision_of" in err_fields(minimal(schema_version=4, revision_of=bad))
+
+
+def test_v4_refinements_still_bounded():
+    assert parse_spec(minimal(schema_version=4, feedback=["a"],
+                              constraints={"max_refinements": 3}))
+    assert "constraints.max_refinements" in err_fields(
+        minimal(schema_version=4, constraints={"max_refinements": 4}))
+
+
+def test_revision_chain_hashes_differ():
+    parent = spec_hash(minimal(schema_version=4))
+    child = spec_hash(minimal(schema_version=4, revision_of=parent))
+    assert child != parent
+    assert parse_spec(minimal(schema_version=4,
+                              revision_of=parent)).revision_of == parent
 
 
 def test_error_dict_shape_matches_input_schema():
