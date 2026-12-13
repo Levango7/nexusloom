@@ -34,6 +34,34 @@ from loom_core.scheduler import (
     Scheduler,
 )
 
+
+@pytest.fixture(autouse=True)
+def _deterministic_dns(monkeypatch):
+    """SSRF 守卫的 DNS 换成确定性映射：不吃 runner 的 DNS 污染。
+
+    hosted runner 曾把 `api.github.com` 解析到保留地址 127.0.0.2，守卫按设计
+    拒绝，端到端用例因此假红；真实请求已由 `requests.request` 罐头拦截，
+    这里只让守卫看到公网 IP。与 tests/test_pack_suite.py 同一取舍。
+    """
+    import socket as _socket
+
+    import artesian.url_guard as url_guard
+
+    mapping = {"api.github.com": "93.184.216.34",
+               "example.com": "93.184.216.34"}
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        ip = mapping.get(host)
+        if ip is None:
+            raise _socket.gaierror(-2, f"mock dns: {host}")
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", (ip, 80))]
+
+    url_guard.clear_dns_cache()
+    monkeypatch.setattr(url_guard.socket, "getaddrinfo", fake_getaddrinfo)
+    yield
+    url_guard.clear_dns_cache()
+
+
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
 
 
