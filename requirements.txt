@@ -8,9 +8,10 @@ requests>=2.28.0
 # 它只有一个消费方，独立发行只带来"每次改动都要换 sha"的成本（PR #17 曾为此
 # 建过整套 EXTERNAL 登记与发布火车，随并入一并撤销）。import 名不变。
 
-# JSON 序列化（artesian.fast_json 全局 3-10x 加速；无 orjson 时回退标准 json，
-# 但 admin/消息总线热路径性能下降明显——硬依赖）
-orjson>=3.0
+# JSON 序列化：2026-12-13 移除 orjson——OSV 报 4 个未修复的内存安全 CVE
+# （PYSEC-2026-4403/4404/4405/4406，影响至 3.13.0 且无 fix_versions，
+# 全版本受染、无可降级的安全版本）。artesian.fast_json 走 stdlib json
+# 回退（语义等价，热路径变慢）；等上游发布修复版后再评估加回。
 
 # 搜索引擎（可选，未安装时 researcher 自动降级为 bing/sogou/360）
 duckduckgo-search>=4.0.0
