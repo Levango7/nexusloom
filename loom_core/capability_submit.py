@@ -242,6 +242,8 @@ def _spec_json(spec: DocumentSpec, report: SourceReport | None) -> dict[str, Any
         payload["sources"] = entries
     if spec.feedback:
         payload["feedback"] = list(spec.feedback)
+    if spec.revision_of:
+        payload["revision_of"] = spec.revision_of
     return payload
 
 

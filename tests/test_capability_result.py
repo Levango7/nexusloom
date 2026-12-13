@@ -46,6 +46,14 @@ def test_done_within_constraints_passes():
     assert res.artifacts[0].mime == "text/markdown"
 
 
+def test_result_carries_revision_of():
+    parent = spec_hash(spec(schema_version=4))
+    res = project_result(spec(schema_version=4, revision_of=parent), task())
+    assert res.revision_of == parent
+    assert res.spec_hash != parent
+    assert res.capability["version"] == 4
+
+
 def test_must_cover_missing_is_warn():
     res = project_result(spec(constraints={"must_cover": ["审批链"]}), task())
     assert res.status == "done"

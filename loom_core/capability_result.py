@@ -104,6 +104,7 @@ class DocumentResult:
     spec_hash: str
     capability: dict = field(default_factory=lambda: {
         "name": CAPABILITY, "version": CAPABILITY_VERSION})
+    revision_of: str | None = None
     artifacts: tuple[ArtifactInfo, ...] = ()
     sources_used: tuple[SourceUsed, ...] = ()
     section_attributions: tuple[SectionAttribution, ...] = ()
@@ -499,6 +500,7 @@ def project_result(
         status=status,
         verdict=verdict,
         spec_hash=spec_hash(raw_spec, allowed_source_roots=roots),
+        revision_of=spec.revision_of,
         artifacts=artifacts,
         sources_used=rows,
         section_attributions=_collect_section_attributions(task),
