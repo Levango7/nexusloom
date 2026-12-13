@@ -15,7 +15,8 @@ dependencies = [
     "requests>=2.28.0",
     "selectolax>=0.3.0",       # 经 artesian.selectolax_compat 使用（artesian 未发布前在此显式声明）
     "aiohttp>=3.8.0",          # fetcher 异步 I/O 路径（同步回退需 requests）
-    "orjson>=3.0",             # 经 artesian.fast_json 使用（C 实现 3-10x 加速）；同上
+    # orjson 于 2026-12-13 移除：4 个未修复内存安全 CVE（PYSEC-2026-4403/04/05/06），
+    # 全版本受染；artesian.fast_json 已内建 stdlib json 回退。
     "duckduckgo-search>=4.0.0", # researcher 默认注册的 DuckDuckGo 引擎
 ]
 

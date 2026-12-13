@@ -89,6 +89,10 @@ EXTERNAL: dict[str, str] = {
     "safe_writer": (
         "scripts/layout_optimizer.py 独立入口经 sys.path 注入 scripts/ 后按裸模块名"
         " import 的第一方件（products 打包时 scripts 包内已有同名模块），非第三方。"),
+    "orjson": (
+        "artesian.fast_json 的可选加速器（try-import，未装时回退 stdlib json）；"
+        "2026-12-13 起因 4 个未修复内存安全 CVE（PYSEC-2026-4403/4404/4405/4406，"
+        "全版本受染且无 fix_versions）不再随包安装，装到修复版后可手动启用。"),
 }
 
 #: 标准库补充名单（verify_dist 自己的口径；与 test_layering 的 _stdlib_names 不同源）：
