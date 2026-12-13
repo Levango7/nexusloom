@@ -53,7 +53,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `ref` | kind 决定语义：`file`=挂载根内相对路径（见 §4 决策 2）；`url`=http(s) 绝对地址；`text`=内联文本（≤100k 字符）；`kb`=对宿主已建知识库的查询（≤200 字符，走 `capability-kb` 流水线检索，不负责索引） |
 | `id` | 可选，`[A-Za-z0-9_-]{1,32}`，同一 spec 内唯一；缺省按序编号 |
 | `note` | 可选，≤200 字符 |
-| `required` | bool，缺省 `false`；`true` 且不可用 ⇒ 整体 fail，不降级 |
+| `required` | bool，缺省 `false`；对 `file`/`text`：`true` 且物化失败 ⇒ 整体 fail，不降级；`url`/`kb` 由流水线消费，不承诺 |
 
 ## 2. 两条语义铁律
 
@@ -74,14 +74,14 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `job_id` | 能力面作业 id（`run_id` 的对外别名） |
 | `status` | `done` `failed` `approval_required` |
 | `verdict` | `pass` `pass_with_warnings` `fail`；按 `constraints` 检查裁决 |
-| `capability` | `{"name": "document", "version": 1}` |
+| `capability` | `{"name": "document", "version": 3}` |
 | `spec_hash` | 服务端重算的规格指纹（与提交方算的逐字节相等才受理） |
 | `artifacts` | `[{name, mime, bytes, sha256, path?}]` |
-| `generation_record.sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]` |
-| `generation_record.section_attributions` | `[{section, sources: [source_id...], attributed: bool}]`；`attributed=false` 表示该节由 LLM 重构生成、无确定性段→源映射（如实标记，不猜） |
-| `generation_record.refinements` | `[{round, verdict, feedback: [str...], checks: [name...]}]`；自动精修回路（`max_refinements>0`）每轮一行，`round: 0` 是首轮（无 feedback）。未开启回路时为空 |
-| `generation_record.checks` | `[{name, kind: deterministic\|semantic, result: pass\|fail\|warn, threshold?, actual?, evidence?}]` |
-| `generation_record.uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
+| `sources_used` | `[{source_id, kind, ref, bytes?, sha256?}]`；file/text 行带物化摘要，`ref` 对 text 是 `<text:sha256前缀>`（不落原文），url/kb 是声明行 |
+| `section_attributions` | `[{section, sources: [source_id...], attributed: bool}]`；`attributed=false` 表示该节由 LLM 重构生成、无确定性段→源映射（如实标记，不猜） |
+| `refinements` | `[{round, verdict, feedback: [str...], checks: [name...]}]`；自动精修回路（`max_refinements>0`）每轮一行，`round: 0` 是首轮（无 feedback）。未开启回路时为空 |
+| `checks` | `[{name, kind: deterministic\|semantic, result: pass\|fail\|warn, threshold?, actual?, detail?}]` |
+| `uncertainties` | `[{kind: missing_source\|ambiguous\|low_confidence\|conflict, location?, detail}]`（一等输出，不藏） |
 | `errors` | failed 时 `[{reason_code, message, recoverable}]`；`reason_code` 为闭集 |
 
 投影规则（`loom_core/capability_result.py`，2026-11-29 第二刀）：
@@ -94,10 +94,19 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   `approval_required` → `pass_with_warnings`（约束未裁决）；`failed` → `fail`。
 - **artifacts** 只投影落盘交付物（`kind=deliverable`，缺则按 `output_path` 补）；
   节点级 artifact 属运行时内部，不进能力结果。
-- **sources_used**：能力面把 `text`/`file`/`url`/`kb` 源路由进生成路径
-  （text 内联、file 落盘读取、url 交 fetcher 直取、kb 交知识库检索），
-  投影据 spec 列出这些源。逐源内容级归因（哪段文字来自哪条源）
-  留待后续版本；显式注入 `sources_used` 仍优先。
+- **sources_used**：`text`/`file` 源在提交时物化（读入内容、算 sha256/bytes、
+  数字集合），内容随 `LOOM_SPEC_JSON` 内联进生成输入（**file 不再交出可被
+  writer 打开的路径**）；结果只列 `status=used` 的行，`ref` 对 text 是
+  `<text:sha256前缀>`（不落原文）。`url` 交 fetcher、`kb` 交知识库检索，
+  按声明列出（kb 的段级归因见 `section_attributions`）。报告落盘
+  `state_root()/capability/<job_id>.sources.json`（只存摘要，不存原文，
+  并持久化提交时的源根供历史复验）；旧作业无报告时退回声明行（v1 路由口径）
+  并在 `uncertainties` 记 `missing_source`。显式注入 `sources_used` 优先于报告。
+- **语义接地检查（v1 最小闭环）**：存在已物化源时追加两条 `kind=semantic` 的
+  软检查——`requirement_grounding`（每个 `must_cover` 要点至少命中一个源文本；
+  缺项 ⇒ warn）与 `numeric_grounding`（正文数字均可在源数字集合中检出；
+  未检出 ⇒ warn，detail 列前 5 个）。它们只证明「文本级接地」，不证明真伪；
+  warn 使 `verdict=pass_with_warnings`，不改变 `status`。
 - **length.unit=words 按空白分词**；CJK 文档建议用 `chars`。
 
 ## 3.5 提交语义（`capability_submit.submit_spec`，2026-11-30 第三刀）
@@ -123,6 +132,15 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   调用方 text/file 资料接地；fetcher 直取 url 源。该注释行以 `#` 开头，
   引擎检索词提取跳过之。`TYPE_PROMPT_PROFILES` 为 type→prompt profile
   映射，缺省 `generic-tech`。
+- 源物化（2026-12-13）：`file`/`text` 在提交时读入并校验（读通、sha256/bytes、
+  数字 token 集合；单源 >50,000 字符截断并标记，二进制/非 UTF-8 标为不可用）；
+  内容随 `LOOM_SPEC_JSON` 内联（总预算 300,000 字符）。`required=true` 且
+  file/text 物化失败 ⇒ 整体拒绝（400）。源根优先级：显式参数 >
+  `orch.config` 的 `capability.allowed_source_roots` > `LOOM_CAPABILITY_SOURCE_ROOTS`
+  （pathsep 分隔）；未配置 ⇒ `file` 源不可用。`url`/`kb` 不物化
+  （由 fetcher / 知识库消费），`required` 对这两类不承诺。
+  报告只存摘要（sha256/大小/数字 token 集合），不存原文；数字集合可能含源中的
+  敏感数字，请按状态目录的敏感性管理。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

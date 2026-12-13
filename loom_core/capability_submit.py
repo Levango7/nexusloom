@@ -16,13 +16,23 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from .capability import DocumentSpec, _file_ref_ok, parse_spec
+from .capability import DocumentSpec, parse_spec
+from .capability_sources import (
+    TOTAL_MAX_CHARS,
+    TRUNCATED_MARK,
+    SourceReport,
+    materialize_sources,
+    report_to_dict,
+    resolve_source_roots,
+    store_source_report,
+)
 from .ids import new_task_id
 from .input_schema import declaration as _declaration
 
@@ -50,23 +60,27 @@ SPEC_JSON_MARKER = "# LOOM_SPEC_JSON: "
 def parse_spec_json(text: str) -> dict:
     """从输入文档解析 LOOM_SPEC_JSON 注释行（无则返回 {}）。
 
-    与 capability_submit._render_spec 写入的前缀配对；解析失败时
-    静默返回 {}（不阻断生成）。writer / fetcher 共用此入口。
+    **以最后一个合法 marker 为准**：渲染器总是在文档末尾追加真实 marker，
+    用户可控文本（topic/text 等）即使包含伪造 marker 也只能出现在它之前。
+    解析失败的行跳过，不阻断生成。writer / fetcher 共用此入口。
     """
     if not text:
         return {}
+    found: dict = {}
     for line in text.split("\n"):
         line = line.strip()
-        if line.startswith(SPEC_JSON_MARKER):
-            raw = line[len(SPEC_JSON_MARKER):].strip()
-            if not raw:
-                continue
-            try:
-                parsed = json.loads(raw)
-            except Exception:
-                return {}
-            return parsed if isinstance(parsed, dict) else {}
-    return {}
+        if not line.startswith(SPEC_JSON_MARKER):
+            continue
+        raw = line[len(SPEC_JSON_MARKER):].strip()
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            found = parsed
+    return found
 
 
 def _route_pipeline(spec: DocumentSpec, orch: Any) -> str:
@@ -113,33 +127,75 @@ def _allowed_source_roots(orch: Any) -> list[Path]:
     return roots
 
 
-def _ingest_source(source: Any, roots: Sequence[Path]) -> dict[str, Any]:
+def effective_source_roots(orch: Any,
+                           explicit: Sequence[str | Path] | None = None) -> list[Path]:
+    """源根优先级：显式参数 > orch.config 的 capability.allowed_source_roots > 环境变量。"""
+    if explicit is not None:
+        return [Path(p) for p in explicit]
+    roots = _allowed_source_roots(orch)
+    if roots:
+        return roots
+    return list(resolve_source_roots())
+
+
+def _row_for(report: SourceReport | None, source_id: str | None) -> Any:
+    if report is None or not source_id:
+        return None
+    for row in report.sources:
+        if row.source_id == source_id:
+            return row
+    return None
+
+
+def _ingest_source(source: Any, report: SourceReport | None,
+                   remaining: int) -> tuple[dict[str, Any], int]:
     """把一条 Source 转成 LOOM_SPEC_JSON 里的可摄取描述。
 
-    text 源内联内容；file 源解析为 allowed_source_roots 内的绝对路径；
-    url/kb 源只带 ref（由 fetcher / 知识库路径消费）。
+    file/text 的**物化内容**内联进 JSON（file 不再给 writer 可打开的路径，
+    消除任意路径读取与 TOCTOU）；url/kb 只带 ref（由 fetcher / 知识库消费）。
+    返回 (entry, 剩余内容预算)。
     """
+    row = _row_for(report, source.id)
     out: dict[str, Any] = {
         "id": source.id,
         "kind": source.kind,
-        "ref": source.ref,
         "required": source.required,
     }
     if source.note:
         out["note"] = source.note
-    if source.kind == "text":
-        out["content"] = source.ref[:_MAX_INLINE_SOURCE_CHARS]
-    elif source.kind == "file" and _file_ref_ok(source.ref, roots):
-        for root in roots:
-            cand = (Path(root).resolve() / source.ref).resolve()
-            if cand == Path(root).resolve() or Path(root).resolve() in cand.parents:
-                out["local_path"] = str(cand)
-                break
-    return out
+    if source.kind in ("text", "file"):
+        if row is not None and row.status == "used":
+            content = row.text
+            truncated = row.truncated
+            if len(content) > remaining:
+                content = content[:remaining] + "\n" + TRUNCATED_MARK
+                truncated = True
+            remaining -= len(content)
+            out["ref"] = (f"<text:{row.sha256[:12]}>" if source.kind == "text"
+                          else source.ref)
+            out["content"] = content
+            out["chars"] = len(content)
+            out["sha256"] = row.sha256
+            if truncated:
+                out["truncated"] = True
+        else:
+            if report is None:
+                # 未物化路径（spec_to_query / 兼容旧调用）：保持旧式内联。
+                out["ref"] = source.ref[:_MAX_INLINE_SOURCE_CHARS]
+                if source.kind == "text":
+                    out["content"] = source.ref[:_MAX_INLINE_SOURCE_CHARS]
+            else:
+                out["ref"] = source.ref
+                out["unavailable"] = True
+                if row is not None and row.reason:
+                    out["reason"] = row.reason
+    else:
+        out["ref"] = source.ref
+    return out, remaining
 
 
-def _spec_json(spec: DocumentSpec, roots: Sequence[Path]) -> dict[str, Any]:
-    """组装写入 LOOM_SPEC_JSON 的机器可读规格。"""
+def _spec_json(spec: DocumentSpec, report: SourceReport | None) -> dict[str, Any]:
+    """组装写入 LOOM_SPEC_JSON 的机器可读规格（含物化内容，总预算有界）。"""
     audience = spec.audience
     constraints = spec.constraints
     payload: dict[str, Any] = {
@@ -178,17 +234,25 @@ def _spec_json(spec: DocumentSpec, roots: Sequence[Path]) -> dict[str, Any]:
         if cons:
             payload["constraints"] = cons
     if spec.sources:
-        payload["sources"] = [
-            _ingest_source(source, roots) for source in spec.sources
-        ]
+        remaining = TOTAL_MAX_CHARS
+        entries: list[dict[str, Any]] = []
+        for source in spec.sources:
+            entry, remaining = _ingest_source(source, report, remaining)
+            entries.append(entry)
+        payload["sources"] = entries
     if spec.feedback:
         payload["feedback"] = list(spec.feedback)
     return payload
 
 
 def _render_spec(spec: DocumentSpec, *,
-                 allowed_source_roots: Sequence[Path] | None = None) -> str:
-    """把规格渲染成自由文本输入文档（确定性、逐字节可测）。"""
+                 allowed_source_roots: Sequence[Path] | None = None,
+                 report: SourceReport | None = None) -> str:
+    """把规格渲染成自由文本输入文档（确定性、逐字节可测）。
+
+    `report` 非空时：file/text 内容只随 LOOM_SPEC_JSON 内联一次，列表只留锚点；
+    file 不可用会在列表里如实标注。
+    """
     lines: list[str] = []
     if spec.title:
         lines += [spec.title, ""]
@@ -232,12 +296,19 @@ def _render_spec(spec: DocumentSpec, *,
                 # kb 源的 ref 是对知识库的查询，渲染成独立查询行，
                 # 让 knowledge_base 节点按 queries 直接检索（不带前缀）。
                 lines.append(source.ref)
+            elif source.kind == "text" and report is not None:
+                # 全文只随 LOOM_SPEC_JSON 内联一次，列表留锚点避免重复。
+                lines.append(f"- text: {source.id}（内联内容随规格）{suffix}")
+            elif source.kind == "file" and report is not None:
+                row = _row_for(report, source.id)
+                state = "" if row is not None and row.status == "used" else "（不可用）"
+                lines.append(f"- file: {source.ref}{state}{suffix}")
             else:
                 lines.append(f"- {source.kind}: {source.ref}{suffix}")
 
     # 机器可读规格：单行 JSON 注释，引擎检索词提取会跳过 # 开头行
     spec_json = json.dumps(
-        _spec_json(spec, allowed_source_roots or ()),
+        _spec_json(spec, report),
         ensure_ascii=False, separators=(",", ":"),
     )
     lines += ["", f"# LOOM_SPEC_JSON: {spec_json}"]
@@ -270,12 +341,13 @@ def _task_payload_from(task: Any) -> dict:
 
 
 def _project(orch: Any, raw_spec: Any, task: Any,
-             roots: Sequence[Path]) -> Any:
+             roots: Sequence[Path], report: SourceReport) -> Any:
     """投影一次运行的结果（仅取 verdict/checks 决策用）。"""
     from .capability_result import project_result
 
     return project_result(raw_spec, _task_payload_from(task),
-                          allowed_source_roots=list(roots))
+                          allowed_source_roots=list(roots),
+                          source_report=report_to_dict(report))
 
 
 def _feedback_from_checks(checks: Sequence[Any]) -> list[str]:
@@ -316,6 +388,15 @@ def _store_refinements(job_id: str, rounds: list[dict]) -> None:
         pass
 
 
+def _store_capability_report(job_id: str, spec: DocumentSpec,
+                             report: SourceReport) -> None:
+    """落盘源报告（无源则跳过）；失败不阻断提交，结果端会记 missing_source。"""
+    if not spec.sources:
+        return
+    with contextlib.suppress(OSError):
+        store_source_report(job_id, report)
+
+
 def submit_spec(
     orch: Any,
     raw_spec: Any,
@@ -323,9 +404,9 @@ def submit_spec(
     owner: str = "",
     wait: bool = False,
     available_formats: Sequence[str] | None = None,
+    allowed_source_roots: Sequence[str | Path] | None = None,
     parse_plan: Callable[[str], Any] | None = None,
     declaration_of: Callable[[Any], dict[str, Any]] | None = None,
-    allowed_source_roots: Sequence[Path] | None = None,
 ) -> str:
     """提交一份文档规格，返回 job_id。
 
@@ -337,11 +418,15 @@ def submit_spec(
     fail/pass_with_warnings 则带上一轮失败项作为 feedback 自动再生，
     有界 N 轮（≤3），返回最好一轮的 job_id。每轮反馈不改写 canonical
     spec（spec_hash 对调用方恒定），只记进 refinements 侧文件。
+
+    源物化（2026-12-13）：file/text 在提交时读入并校验（sha256/bytes/数字集合），
+    报告落盘到 state_root()/capability/<job_id>.sources.json；url/kb 记 delegated
+    不归因。required 的 file/text 物化失败 ⇒ 整体拒绝。
     """
-    roots = (list(allowed_source_roots) if allowed_source_roots is not None
-             else _allowed_source_roots(orch))
+    roots = effective_source_roots(orch, allowed_source_roots)
     spec = parse_spec(raw_spec, available_formats=available_formats,
                       allowed_source_roots=roots)
+    report = materialize_sources(spec, roots)
     pipeline = _route_pipeline(spec, orch)
     parser = parse_plan or _scheduler_parse
     plan = parser(pipeline)
@@ -353,13 +438,15 @@ def submit_spec(
     max_refinements = int(
         (spec.constraints.max_refinements
          if spec.constraints else 0) or 0)
-    task = _run_once(orch, plan, spec, roots, owner, wait)
+    task = _run_once(orch, plan, spec, roots, owner, wait, report)
     if not (wait and max_refinements > 0):
-        return str(getattr(task, "id", ""))
+        job_id = str(getattr(task, "id", ""))
+        _store_capability_report(job_id, spec, report)
+        return job_id
 
     # 自动精修回路
     best_task = task
-    best_result = _project(orch, raw_spec, task, roots)
+    best_result = _project(orch, raw_spec, task, roots, report)
     best_verdict = best_result.verdict
     refinements: list[dict] = [{
         "round": 0,
@@ -375,8 +462,8 @@ def submit_spec(
         if not feedback:
             break
         cur_spec = replace(cur_spec, feedback=tuple(feedback))
-        task = _run_once(orch, plan, cur_spec, roots, owner, wait=True)
-        result = _project(orch, raw_spec, task, roots)
+        task = _run_once(orch, plan, cur_spec, roots, owner, wait=True, report=report)
+        result = _project(orch, raw_spec, task, roots, report)
         refinements.append({
             "round": round_index,
             "verdict": result.verdict,
@@ -392,18 +479,26 @@ def submit_spec(
             no_improve += 1
             if no_improve >= 2:
                 break
-    _store_refinements(str(getattr(best_task, "id", "")), refinements)
-    return str(getattr(best_task, "id", ""))
+    job_id = str(getattr(best_task, "id", ""))
+    _store_refinements(job_id, refinements)
+    _store_capability_report(job_id, spec, report)
+    return job_id
 
 
 def _run_once(orch: Any, plan: Any, spec: DocumentSpec,
-              roots: Sequence[Path], owner: str,
-              wait: bool) -> Any:
-    """跑一次流水线（渲染 → run_plan），返回 PipelineTask。"""
+              roots: Sequence[Path], owner: str, wait: bool,
+              report: SourceReport) -> Any:
+    """跑一次流水线（渲染 → run_plan），返回 PipelineTask。
+
+    输入文档用 mkstemp（0600 + 不可预测名），内容含内联源文本。
+    """
     task_id = new_task_id()
-    input_file = Path(tempfile.gettempdir()) / f"task_{task_id}.md"
-    input_file.write_text(_render_spec(spec, allowed_source_roots=roots),
-                          encoding="utf-8")
+    fd, name = tempfile.mkstemp(prefix=f"task_{task_id}_", suffix=".md", text=True)
+    os.close(fd)
+    input_file = Path(name)
+    input_file.write_text(
+        _render_spec(spec, allowed_source_roots=roots, report=report),
+        encoding="utf-8")
     try:
         task = orch.run_plan(plan, input_file=str(input_file), task_id=task_id,
                              wait=wait, owner=owner)
