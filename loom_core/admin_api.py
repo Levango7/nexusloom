@@ -968,7 +968,15 @@ class AdminHandler(BaseHTTPRequestHandler):
             elif self.path.split("?", 1)[0] == "/api/deliveries":
                 self._handle_deliveries()
             elif self.path.startswith("/api/capability/document/"):
-                job_id = self.path.split("/api/capability/document/", 1)[1].split("?", 1)[0].split("/")[0]
+                rest = self.path.split("/api/capability/document/", 1)[1].split("?", 1)[0]
+                segs = [seg for seg in rest.split("/") if seg]
+                job_id = segs[0] if segs else ""
+                if len(segs) > 1:
+                    if segs[1] == "cancel":
+                        # 取消动作只有 POST 一扇门（F2 纪律：GET 一律 405 + Allow）
+                        return self._json({"error": "method not allowed"}, 405,
+                                          {"Allow": "POST"})
+                    return self._json({"error": "not found"}, 404)
                 self._handle_capability_result(job_id)
             elif self.path.startswith("/api/deliveries/"):
                 rest = self.path.split("/api/deliveries/", 1)[1].split("?", 1)[0]
@@ -1057,6 +1065,16 @@ class AdminHandler(BaseHTTPRequestHandler):
             if self.path == "/api/capability/document":
                 self._handle_capability_document(body)
                 return
+            if self.path.startswith("/api/capability/document/"):
+                segs = [seg for seg in self.path.split("?", 1)[0].split("/") if seg]
+                job_id = segs[3] if len(segs) > 3 else ""
+                action = segs[4] if len(segs) > 4 else ""
+                if not _validate_task_id(job_id):
+                    return self._json({"error": "invalid job id"}, 400)
+                if action == "cancel":
+                    self._handle_capability_cancel(job_id)
+                    return
+                return self._json({"error": "not found"}, 404)
             if self.path == "/api/tasks":
                 self._handle_submit_task(body)
                 return
@@ -1938,6 +1956,22 @@ class AdminHandler(BaseHTTPRequestHandler):
             _logger.warning("[AdminAPI] capability 投影失败 %s: %s", job_id, e)
             return self._json({"error": "projection failed"}, 500)
         self._json(result_to_dict(result))
+
+    def _handle_capability_cancel(self, job_id: str):
+        """`POST /api/capability/document/<job_id>/cancel`：按作用域取消能力面作业。
+
+        与结果端点同口径：不可见（不存在/属他人）→ 404；已终态幂等返回
+        `cancelled=false` + 当前状态。取消后的结果投影走既有映射
+        （status=failed / reason_code=cancelled，recoverable=false）。
+        """
+        if not self.orch:
+            return self._json({"error": "orchestrator not set"}, 500)
+        if self._scoped_task(job_id) is None:
+            return self._json({"error": "job not found"}, 404)
+        ok = self.orch.cancel(job_id)
+        task = self.orch.get_task(job_id)
+        status = getattr(getattr(task, "status", None), "value", None) if task else None
+        self._json({"job_id": job_id, "cancelled": ok, "status": status})
 
     def _launch_from_doc(self, plan, input_text: str, *, wait: bool, echo: dict):
         """共享提交尾（Admin 侧）：临时输入文件 → run_plan(owner=principal) → 收尾。
