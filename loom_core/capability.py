@@ -542,8 +542,12 @@ def spec_hash(payload: Any, *,
 
 def parse_spec(payload: Any, *,
                allowed_source_roots: Sequence[Path] | None = None,
-               available_formats: Sequence[str] | None = None) -> DocumentSpec:
-    """校验并规范化一份文档规格；失败抛 SpecValidationError（带点点字段路径）。"""
+               available_formats: Sequence[str] | None = None,
+               review_floor: str | None = None) -> DocumentSpec:
+    """校验并规范化一份文档规格；失败抛 SpecValidationError（带点点字段路径）。
+
+    `review_floor` 由装配层（CapabilityConfig）传入；缺省读环境下限。
+    """
     errors: list[dict[str, str]] = []
     if not isinstance(payload, dict):
         raise SpecValidationError([{"field": "",
@@ -573,7 +577,8 @@ def parse_spec(payload: Any, *,
     if not isinstance(review, str) or review not in REVIEWS:
         errors.append({"field": "review", "reason": f"可选值 {sorted(REVIEWS)}"})
         review = "auto"
-    if (os.environ.get(REVIEW_FLOOR_ENV) or "").strip().lower() == "human":
+    floor = review_floor if review_floor is not None else os.environ.get(REVIEW_FLOOR_ENV)
+    if (floor or "").strip().lower() == "human":
         review = "human"
 
     output_name = _parse_output_name(payload.get("output_name"), errors)

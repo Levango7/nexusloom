@@ -1192,7 +1192,9 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4205 个测试本机全绿**（`4205 passed, 26 skipped, 6 deselected`，2026-12-14 按 +12 条
+**4215 个测试本机全绿**（`4215 passed, 26 skipped, 6 deselected`，2026-12-14 按 +10 条
+（CapabilityConfig 装配：源根优先级 3 条 / 路由 3 条 / 审阅下限 2 条 / 可用格式 2 条）
+自 4205/26 推为；2026-12-14 按 +12 条
 （能力面生命周期：cancel 端点 3 条（取消/幂等/作用域）+ 405 一扇门 + 状态 GC 7 条
 + method-gate 新路径覆盖 1 条）自 4193/26 推为；2026-12-13 按 +10 条
 （v4 修订血缘：8 条 spec 校验/版本纪律 + 1 条结果投影 + schema_version 4 接受）
