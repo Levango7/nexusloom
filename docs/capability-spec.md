@@ -150,6 +150,12 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 - 状态清理：`state_root()/capability/*.json`（spec / sources / refinements）
   v1 无自动过期 ⇒ 运维用 `python scripts/capability_gc.py --days N [--apply]`
   有界清理（缺省 dry-run；`days` 取 1..3650；只碰目录直属 `*.json`）。
+- 宿主装配（2026-12-14）：接缝收敛为一份 `CapabilityConfig`——读
+  `orch.config["capability"]` 的 `default_pipeline` / `type_pipelines` /
+  `allowed_source_roots` / `available_formats` / `review_floor`。
+  优先级：显式参数 > orch.config > 环境变量（`LOOM_CAPABILITY_SOURCE_ROOTS`、
+  `LOOM_CAPABILITY_REVIEW_FLOOR`）；`type_pipelines` 覆盖全局路由表。
+  `submit_spec(..., config=...)` 可显式传入同一份配置（宿主单点装配）。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

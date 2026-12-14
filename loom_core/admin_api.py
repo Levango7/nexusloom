@@ -1857,16 +1857,20 @@ class AdminHandler(BaseHTTPRequestHandler):
             return self._json({"error": "body 必须是 JSON 对象"}, 400)
         wait = bool(payload.get("wait", False))
         from .capability import SpecValidationError, spec_hash
-        from .capability_submit import effective_source_roots, submit_spec
+        from .capability_config import CapabilityConfig
+        from .capability_submit import TYPE_PIPELINES, submit_spec
 
-        roots = effective_source_roots(self.orch)
+        config = CapabilityConfig.from_orch(self.orch, base_pipelines=TYPE_PIPELINES)
         try:
-            digest = spec_hash(payload.get("spec"), allowed_source_roots=roots)
+            digest = spec_hash(payload.get("spec"),
+                               allowed_source_roots=list(config.allowed_source_roots),
+                               available_formats=config.available_formats)
         except SpecValidationError as e:
             return self._json(e.to_dict(), 400)
         try:
             job_id = submit_spec(self.orch, payload.get("spec"),
-                                 owner=self._principal().id, wait=wait)
+                                 owner=self._principal().id, wait=wait,
+                                 config=config)
         except SpecValidationError as e:
             return self._json(e.to_dict(), 400)
         except ValueError as e:

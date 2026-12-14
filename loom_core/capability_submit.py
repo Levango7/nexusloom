@@ -24,13 +24,13 @@ from pathlib import Path
 from typing import Any
 
 from .capability import DocumentSpec, parse_spec
+from .capability_config import CapabilityConfig
 from .capability_sources import (
     TOTAL_MAX_CHARS,
     TRUNCATED_MARK,
     SourceReport,
     materialize_sources,
     report_to_dict,
-    resolve_source_roots,
     store_source_report,
 )
 from .ids import new_task_id
@@ -83,17 +83,21 @@ def parse_spec_json(text: str) -> dict:
     return found
 
 
-def _route_pipeline(spec: DocumentSpec, orch: Any) -> str:
+def _route_pipeline(spec: DocumentSpec, orch: Any,
+                    config: CapabilityConfig | None = None) -> str:
     # kb 源优先：对宿主已建好的知识库发起查询，走检索接地流水线
     if any(source.kind == "kb" for source in spec.sources):
         return "capability-kb"
+    if config is not None:
+        routed = config.type_pipelines.get(spec.type)
+        return routed or config.default_pipeline
     routed = TYPE_PIPELINES.get(spec.type)
     if routed:
         return routed
     default = ""
-    config = getattr(orch, "config", None)
-    if config is not None:
-        getter = getattr(config, "get", None)
+    cfg = getattr(orch, "config", None)
+    if cfg is not None:
+        getter = getattr(cfg, "get", None)
         if callable(getter):
             raw_default = getter("default_pipeline", "")
             default = raw_default if isinstance(raw_default, str) else ""
@@ -111,31 +115,15 @@ def _scheduler_parse(name: str) -> Any:
 
 
 def _allowed_source_roots(orch: Any) -> list[Path]:
-    """从 orch.config 的 capability.allowed_source_roots 读运维面配置的源根。"""
-    config = getattr(orch, "config", None)
-    getter = getattr(config, "get", None)
-    if not callable(getter):
-        return []
-    capability = getter("capability", {}) or {}
-    if not isinstance(capability, dict):
-        return []
-    raw = capability.get("allowed_source_roots", []) or []
-    roots: list[Path] = []
-    for item in raw if isinstance(raw, (list, tuple)) else ():
-        if isinstance(item, str) and item.strip():
-            roots.append(Path(item.strip()))
-    return roots
+    """兼容包装：源根由 CapabilityConfig 统一解析（config > env）。"""
+    return list(CapabilityConfig.from_orch(orch).allowed_source_roots)
 
 
 def effective_source_roots(orch: Any,
                            explicit: Sequence[str | Path] | None = None) -> list[Path]:
-    """源根优先级：显式参数 > orch.config 的 capability.allowed_source_roots > 环境变量。"""
-    if explicit is not None:
-        return [Path(p) for p in explicit]
-    roots = _allowed_source_roots(orch)
-    if roots:
-        return roots
-    return list(resolve_source_roots())
+    """兼容包装：显式参数 > CapabilityConfig（config > env）。"""
+    return list(CapabilityConfig.from_orch(
+        orch, explicit_roots=explicit).allowed_source_roots)
 
 
 def _row_for(report: SourceReport | None, source_id: str | None) -> Any:
@@ -407,6 +395,7 @@ def submit_spec(
     wait: bool = False,
     available_formats: Sequence[str] | None = None,
     allowed_source_roots: Sequence[str | Path] | None = None,
+    config: CapabilityConfig | None = None,
     parse_plan: Callable[[str], Any] | None = None,
     declaration_of: Callable[[Any], dict[str, Any]] | None = None,
 ) -> str:
@@ -414,6 +403,10 @@ def submit_spec(
 
     `parse_plan` / `declaration_of` 是测试与装配层的注入点；生产默认走
     Scheduler().parse 与 input_schema.declaration。
+
+    装配（2026-12-14）：`config` 缺省由 `CapabilityConfig.from_orch` 读取
+    `orch.config["capability"]`（路由表 / 源根 / 可用格式 / 审阅下限），显式
+    `allowed_source_roots` / `available_formats` 参数优先。
 
     v3 自动精修回路（2026-12-10）：`wait=True` 且
     `constraints.max_refinements > 0` 时，首轮 verdict 为
@@ -425,11 +418,15 @@ def submit_spec(
     报告落盘到 state_root()/capability/<job_id>.sources.json；url/kb 记 delegated
     不归因。required 的 file/text 物化失败 ⇒ 整体拒绝。
     """
-    roots = effective_source_roots(orch, allowed_source_roots)
-    spec = parse_spec(raw_spec, available_formats=available_formats,
-                      allowed_source_roots=roots)
+    cfg = config or CapabilityConfig.from_orch(orch, base_pipelines=TYPE_PIPELINES)
+    roots = ([Path(str(p)) for p in allowed_source_roots]
+             if allowed_source_roots is not None
+             else list(cfg.allowed_source_roots))
+    formats = available_formats if available_formats is not None else cfg.available_formats
+    spec = parse_spec(raw_spec, available_formats=formats,
+                      allowed_source_roots=roots, review_floor=cfg.review_floor)
     report = materialize_sources(spec, roots)
-    pipeline = _route_pipeline(spec, orch)
+    pipeline = _route_pipeline(spec, orch, cfg)
     parser = parse_plan or _scheduler_parse
     plan = parser(pipeline)
     declared = (declaration_of or _declaration)(plan)
