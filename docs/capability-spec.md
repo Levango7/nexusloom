@@ -143,6 +143,13 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   （由 fetcher / 知识库消费），`required` 对这两类不承诺。
   报告只存摘要（sha256/大小/数字 token 集合），不存原文；数字集合可能含源中的
   敏感数字，请按状态目录的敏感性管理。
+- 取消（2026-12-14）：`POST /api/capability/document/{job_id}/cancel`（按作用域；
+  不可见=404，已终态幂等返回 `cancelled=false` + 当前状态；GET 同一路径一律
+  405 + `Allow: POST`）。取消后的结果投影为 `status=failed` /
+  `reason_code=cancelled`（`recoverable=false`）。
+- 状态清理：`state_root()/capability/*.json`（spec / sources / refinements）
+  v1 无自动过期 ⇒ 运维用 `python scripts/capability_gc.py --days N [--apply]`
+  有界清理（缺省 dry-run；`days` 取 1..3650；只碰目录直属 `*.json`）。
 
 ## 4. v1 已拍板的四个点（2026-11-29）
 

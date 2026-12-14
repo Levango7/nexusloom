@@ -570,6 +570,13 @@ def _ops_paths() -> dict:
                               "400": {"description": "规格校验失败（fields 可定位）或 pipeline 声明了类型化输入"}},
             },
         },
+        "/api/capability/document/{job_id}/cancel": {
+            "post": {
+                "summary": "能力面取消：按作用域取消能力面作业（不可见=404；已终态幂等 cancelled=false）",
+                "responses": {"200": {"description": "cancelled + 当前状态"},
+                              "404": {"description": "job 不存在或属他人（越权与不存在同答案）"}},
+            },
+        },
         "/api/locks": {
             "get": {
                 "summary": "锁巡检。scope=current files：比的是当前 YAML 与当前锁，"
