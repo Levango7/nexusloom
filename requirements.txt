@@ -34,6 +34,10 @@ python-docx>=1.2.0
 reportlab>=5.0.0
 openpyxl>=3.1.0
 python-pptx>=1.0.0
+# 传递依赖 pillow 命中 CVE-2026-137940（GHSA-rr9w-vmjp-9cg9，≤13.0.0 全版本、
+# 上游暂无修复版；ImageMath 对不可信 mode-I TIFF 做 INT32_MIN/-1 除/模触发
+# SIGFPE）：CI pip-audit 单条豁免与风险说明见 .github/workflows/ci.yml；
+# 上游发布修复版后移除豁免并升级 pillow（与 CI 注释一起删）。
 
 # 摄入层（pymupdf 用于解析 PDF：提取文本并按字号推断标题层级。
 # 未安装时 ingest 仅支持纯文本，PDF 明确报错而非静默失败）

@@ -98,13 +98,19 @@ jobs:
           # 2026-10-07 起：进程故障**不再记成功**。原先 audit 跑不起来（数据源
           # 抖动/超时）会被强制 rc=0，于是"没查"被当成"查了且干净"——安全门禁
           # 假绿比没有门禁更糟。现在重试一次，仍失败就红，让人去查为什么查不了。
+          # 已知豁免（单条）：CVE-2026-137940（pillow ≤13.0.0 全版本，
+          # GHSA-rr9w-vmjp-9cg9，OSV introduced=0/last_affected=13.0.0，上游无
+          # 修复版）。pillow 是 python-pptx/reportlab 的传递依赖；该 CVE 需要
+          # 应用对不可信 mode-I TIFF 调 ImageMath 的除/模运算才会 SIGFPE，
+          # nexusloom 渲染路径不使用 ImageMath。上游发布修复版后移除本豁免并升级
+          # （随 requirements.txt 同条注释一起删）。
           echo "=== auditing requirements.txt ==="
-          python -m pip_audit -r requirements.txt --timeout 60 -f json -o /tmp/audit.json
+          python -m pip_audit -r requirements.txt --timeout 60 --ignore-vuln CVE-2026-137940 -f json -o /tmp/audit.json
           audit_rc=$?
           if [ $audit_rc -ne 0 ]; then
             echo "pip-audit 首次失败 (rc=$audit_rc)，重试一次…"
             sleep 10
-            python -m pip_audit -r requirements.txt --timeout 60 -f json -o /tmp/audit.json
+            python -m pip_audit -r requirements.txt --timeout 60 --ignore-vuln CVE-2026-137940 -f json -o /tmp/audit.json
             audit_rc=$?
           fi
           if [ $audit_rc -ne 0 ]; then
