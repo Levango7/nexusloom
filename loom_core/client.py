@@ -91,6 +91,9 @@ _ROUTES: dict[str, tuple[str, str]] = {
     "health": ("GET", "/health"),
     "submit": ("POST", "/api/tasks"),
     "run_workflow": ("POST", "/api/workflows/{name}/runs"),
+    "submit_capability": ("POST", "/api/capability/document"),
+    "capability_result": ("GET", "/api/capability/document/{job_id}"),
+    "cancel_capability": ("POST", "/api/capability/document/{job_id}/cancel"),
     "status": ("GET", "/tasks/{task_id}"),
     "wait": ("GET", "/tasks/{task_id}"),
     "artifacts": ("GET", "/tasks/{task_id}"),
@@ -295,6 +298,28 @@ class LoomClient:
             body["output"] = output
         return self._post(f"/api/workflows/{pipeline}/runs", body)
 
+    # ── 能力面（DocumentSpec → DocumentResult，契约见 docs/capability-spec.md）──
+
+    def submit_capability(self, spec: dict, *, wait: bool = False) -> dict:
+        """提交一份 DocumentSpec，返回 `{job_id, spec_hash, waited}`。
+
+        校验失败抛 `LoomError`（status=400，body.fields 定位到字段）。
+        """
+        return self._post("/api/capability/document",
+                          {"spec": spec, "wait": bool(wait)})
+
+    def capability_result(self, job_id: str) -> dict:
+        """取回 DocumentResult 投影（只对终态 / 审批等待态生效）。
+
+        未终态时服务端回 409（`LoomError.status == 409`，body 带当前 status）——
+        宿主应先轮询 `/tasks/<id>`（`status()`/`wait()`）再取结果。
+        """
+        return self._get(f"/api/capability/document/{job_id}")
+
+    def cancel_capability(self, job_id: str) -> dict:
+        """取消能力面作业（按作用域；已终态幂等返回 `cancelled=false`）。"""
+        return self._post(f"/api/capability/document/{job_id}/cancel")
+
     # ── 状态 ────────────────────────────────────────────────────────
 
     def status(self, task_id: str) -> dict:
@@ -438,6 +463,16 @@ class AsyncLoomClient:
                            wait: bool = False, output: str | None = None) -> dict:
         return await asyncio.to_thread(
             self._sync.run_workflow, pipeline, inputs, wait=wait, output=output)
+
+    async def submit_capability(self, spec: dict, *, wait: bool = False) -> dict:
+        return await asyncio.to_thread(
+            self._sync.submit_capability, spec, wait=wait)
+
+    async def capability_result(self, job_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.capability_result, job_id)
+
+    async def cancel_capability(self, job_id: str) -> dict:
+        return await asyncio.to_thread(self._sync.cancel_capability, job_id)
 
     async def status(self, task_id: str) -> dict:
         return await asyncio.to_thread(self._sync.status, task_id)

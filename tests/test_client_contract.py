@@ -1,7 +1,7 @@
-"""LoomClient 的 HTTP 契约判据：登记的 16 条路由，每条都得真被打通。
+"""LoomClient 的 HTTP 契约判据：登记的 20 条路由，每条都得真被打通。
 
 `tests/test_client_sdk.py` 测的是"SDK 发出去服务端认不认"（真 Admin API 集成链，
-7 条）。这里补的是**另一半**：`docs/sdk.md` 列了 16 个方法，但其中 8 个的
+7 条）。这里补的是**另一半**：`docs/sdk.md` 列了 20 个方法，但其中 8 个的
 method/path/query/body 形状从没被断言过，**非 JSON 响应体退成 `{"raw": ...}`**
 这条写进文档的错误模型也没有判据。
 
@@ -25,6 +25,7 @@ from loom_core.client import LoomError, routes
 TASK_ID = "t-1"
 PIPELINE = "demo"
 RUN_ID = "r-1"
+JOB_ID = "job-1"
 
 
 class _Stub(ThreadingHTTPServer):
@@ -109,6 +110,10 @@ class TestRouteWiring:
             "health": lambda c: c.health(),
             "submit": lambda c: c.submit(query="q"),
             "run_workflow": lambda c: c.run_workflow(PIPELINE, {"a": 1}),
+            "submit_capability": lambda c: c.submit_capability(
+                {"schema_version": 4, "type": "report", "topic": "x"}),
+            "capability_result": lambda c: c.capability_result(JOB_ID),
+            "cancel_capability": lambda c: c.cancel_capability(JOB_ID),
             "status": lambda c: c.status(TASK_ID),
             "wait": lambda c: c.wait(TASK_ID, timeout=1, poll_interval=0),
             "artifacts": lambda c: c.artifacts(TASK_ID),
@@ -129,7 +134,8 @@ class TestRouteWiring:
             f"只在测试里 {set(calls) - set(routes())}")
 
         for name, (verb, template) in sorted(routes().items()):
-            expected = template.format(task_id=TASK_ID, name=PIPELINE, run_id=RUN_ID)
+            expected = template.format(task_id=TASK_ID, name=PIPELINE,
+                                       run_id=RUN_ID, job_id=JOB_ID)
             stub.requests.clear()
             _set_json(stub, {"status": "done", "artifacts": [], "approvals": [],
                              "deliveries": [], "delivery": {"run_id": RUN_ID},

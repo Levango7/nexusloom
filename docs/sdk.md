@@ -32,6 +32,34 @@ for art in client.artifacts(resp["task_id"]):
 client.run_workflow("tldr", {"max_sentences": 2}, wait=True)
 ```
 
+能力面（DocumentSpec → DocumentResult，宿主只认这一份契约）用三个方法，详见
+[文档能力契约](capability-spec.md) 与 [嵌入指南](embedding.md)：
+
+```python
+import time
+
+from loom_core import LoomClient, LoomError
+
+client = LoomClient("http://127.0.0.1:8910", token="alice-2026")
+submitted = client.submit_capability({
+    "schema_version": 4,
+    "type": "report",
+    "topic": "季度交付综述",
+    "sources": [{"kind": "text", "ref": "内联材料：成本 3500 元"}],
+}, wait=False)
+
+while True:
+    try:
+        result = client.capability_result(submitted["job_id"])
+        break
+    except LoomError as exc:
+        if exc.status != 409:        # 未终态不是错误，继续等
+            raise
+    time.sleep(1)
+
+print(result["status"], result["verdict"], result["artifacts"])
+```
+
 异步面：`AsyncLoomClient` 与同步面方法逐一镜像（`asyncio.to_thread` 包装，不开第二条
 实现路径）；`await client.generate(...)` 同形，产物下载 `await client.download(run_id)` 返回
 attachment 字节流（`bytes`）。
@@ -60,6 +88,9 @@ attachment 字节流（`bytes`）。
 | `health` | GET | `/health` | 服务健康（免鉴权，监控探针同款） |
 | `submit` | POST | `/api/tasks` | 提交任务：`query`（自由文本）或 `inputs`（类型化载荷）至少给一个 |
 | `run_workflow` | POST | `/api/workflows/{name}/runs` | 通用提交口：按 `pipeline.inputs` 声明校验载荷 |
+| `submit_capability` | POST | `/api/capability/document` | 能力面提交 DocumentSpec v1–v4，返回 `{job_id, spec_hash, waited}` |
+| `capability_result` | GET | `/api/capability/document/{job_id}` | 取 DocumentResult 投影（未终态 409，带当前 status） |
+| `cancel_capability` | POST | `/api/capability/document/{job_id}/cancel` | 能力面取消（按作用域；已终态幂等返回 `cancelled=false`） |
 | `status` | GET | `/tasks/{task_id}` | 单任务详情（结果、输出、DAG 视图、审批等待态、产物清单） |
 | `wait` | GET | `/tasks/{task_id}` | 轮询到终态并返回最后一次快照（超时抛 `LoomTimeoutError`） |
 | `artifacts` | GET | `/tasks/{task_id}` | 产物清单（`kind=artifact` 带 node+keys，`kind=deliverable` 带 path+bytes） |
@@ -101,6 +132,13 @@ attachment 字节流（`bytes`）。
 - **产物下载分两层**：`artifacts()` 给节点级清单（路径/字节数/摘要），节点文件本身仍按
   `path` 读服务端文件系统或用运维侧通道；交付物本体用 `download(run_id)` 取 attachment
   字节流（服务端账本兜底，越权与不存在同 404；默认 64 MiB 上限，超限抛 `LoomError`）。
+- **能力面结果端点 409 是「还没好」**：`capability_result(job_id)` 只在终态或审批等待态
+  返回 200；未终态返回 409（SDK 抛 `LoomError`，`status == 409`、`body["status"]` 带当前
+  运行态），宿主轮询时继续等而不是当成故障。`review: human` 的作业用 `wait=False` 提交，
+  看到 `status == "approval_required"` 后用 `approve(job_id)` / `reject(job_id, reason=...)`
+  推动；驳回后结果投影为 `failed` + `reason_code: cancelled`。
+- **能力面 `artifacts[].path` 只做展示**：文件本体用 `download(job_id)` 取（`job_id` 与交付
+  账本的 `run_id` 同一个值）；别把 `path` 当成服务端文件系统契约。
 
 ## 还没做（明确写清，避免当成"应该有"）
 

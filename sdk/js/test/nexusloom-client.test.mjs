@@ -49,6 +49,27 @@ test("submitCapability posts the spec to the capability endpoint", async () => {
   assert.equal(res.job_id, "t-1");
 });
 
+test("capabilityResult and cancelCapability hit the capability endpoints", async () => {
+  const calls = [];
+  const client = createLoomClient({
+    baseUrl: "http://127.0.0.1:8910",
+    token: "fake-test-token",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (init.method === "GET") return response(200, { job_id: "t-1", status: "done" });
+      return response(200, { job_id: "t-1", cancelled: true, status: "cancelled" });
+    },
+  });
+  const res = await client.capabilityResult("t-1");
+  assert.equal(calls[0].url, "http://127.0.0.1:8910/api/capability/document/t-1");
+  assert.equal(calls[0].init.method, "GET");
+  assert.equal(res.status, "done");
+  const cancelled = await client.cancelCapability("t-1");
+  assert.equal(calls[1].url, "http://127.0.0.1:8910/api/capability/document/t-1/cancel");
+  assert.equal(calls[1].init.method, "POST");
+  assert.equal(cancelled.cancelled, true);
+});
+
 test("generate returns the done output with one submit", async () => {
   const calls = [];
   const client = createLoomClient({

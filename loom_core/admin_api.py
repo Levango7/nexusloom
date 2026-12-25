@@ -1920,6 +1920,15 @@ class AdminHandler(BaseHTTPRequestHandler):
         task = self._scoped_task(job_id)
         if not task:
             return self._json({"error": "job not found"}, 404)
+        payload = self._task_payload(task)
+        raw_status = str(payload.get("status") or "")
+        terminal = raw_status in ("done", "failed", "cancelled") or (
+            raw_status == "paused" and bool(payload.get("awaiting_approval")))
+        if not terminal:
+            # 契约只对终态生效：未终态不是服务器故障，409 让宿主继续等
+            # （历史上这里会落进 project_result 的未终态 ValueError → 500）。
+            return self._json({"error": "job not terminal", "job_id": job_id,
+                               "status": raw_status}, 409)
         delivery = None
         try:
             from .deliveries import DeliveryLedger
@@ -1952,7 +1961,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             _logger.warning("[AdminAPI] capability 源报告读取失败 %s: %s", job_id, e)
         try:
             result = project_result(
-                raw_spec, self._task_payload(task), delivery=delivery,
+                raw_spec, payload, delivery=delivery,
                 allowed_source_roots=_allowed_source_roots(self.orch),
                 refinements=refinements,
                 source_report=source_report)

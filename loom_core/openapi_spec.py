@@ -570,6 +570,16 @@ def _ops_paths() -> dict:
                               "400": {"description": "规格校验失败（fields 可定位）或 pipeline 声明了类型化输入"}},
             },
         },
+        "/api/capability/document/{job_id}": {
+            "get": {
+                "summary": "能力面结果：DocumentResult 投影（只对终态/审批等待态生效；未终态 409）",
+                "parameters": [{"name": "job_id", "in": "path", "required": True,
+                               "schema": {"type": "string"}}],
+                "responses": {"200": {"description": "DocumentResult JSON"},
+                              "404": {"description": "spec 缺失或任务不可见（越权与不存在同答案）"},
+                              "409": {"description": "作业未终态（返回当前 status，宿主继续等）"}},
+            },
+        },
         "/api/capability/document/{job_id}/cancel": {
             "post": {
                 "summary": "能力面取消：按作用域取消能力面作业（不可见=404；已终态幂等 cancelled=false）",
