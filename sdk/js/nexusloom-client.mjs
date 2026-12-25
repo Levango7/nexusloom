@@ -95,6 +95,14 @@ export class LoomClient {
     return this._request("POST", "/api/capability/document", { spec, wait });
   }
 
+  capabilityResult(jobId) {
+    return this._request("GET", `/api/capability/document/${jobId}`);
+  }
+
+  cancelCapability(jobId) {
+    return this._request("POST", `/api/capability/document/${jobId}/cancel`, {});
+  }
+
   runWorkflow(pipeline, inputs, { wait = false, output } = {}) {
     const body = { inputs };
     if (wait) body.wait = true;

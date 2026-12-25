@@ -176,7 +176,7 @@ for art in client.artifacts(task["id"]):
     print(art.get("kind"), art.get("path") or art.get("keys"))
 ```
 
-认证、完整方法表（16 个方法）、错误模型与五条语义边界见 [Python SDK](docs/sdk.md)。
+认证、完整方法表（20 个方法）、错误模型与五条语义边界见 [Python SDK](docs/sdk.md)。
 
 ### CLI 动词与参数
 
@@ -792,16 +792,28 @@ tools/list 与 tools/call。首版仅 admin Principal 可用：未鉴权 401、�
 
 ### 嵌入 SDK（Python / JavaScript / TypeScript）
 
-应用项目可以用零依赖 SDK 把文档生成变成自身 AI 能力，不需要复制提交、轮询和审批状态机：
+宿主把文档生成接入自身 AI 能力的稳定入口是**能力面**：提交 `DocumentSpec`（v1–v4），
+轮询结果拿到 `DocumentResult`（`409` = 还没好，继续等）。宿主负责登录、权限、业务上下文
+与审批界面；nexusloom 负责流水线、质量门、审批等待、恢复与产物：
 
 ```python
+from loom_core import LoomClient
+
 client = LoomClient.from_env()
-result = client.generate(query="写一份本周工作摘要", pipeline="office-daily-report")
+submitted = client.submit_capability({
+    "schema_version": 4,
+    "type": "report",
+    "topic": "本周工作摘要",
+    "sources": [{"kind": "text", "ref": "内联材料：……"}],
+}, wait=False)
+# 轮询 client.capability_result(submitted["job_id"])：409=未终态，200=DocumentResult
 ```
 
-JavaScript 使用 `createLoomClientFromEnv()` 与同名 `generate()`。`done` 返回任务快照；
-失败/取消抛 `LoomTaskError`，人工审批等待默认抛 `LoomApprovalRequired`，只有显式
-`approval_handler` 才会继续。完整示例与异常表见 **[嵌入指南](docs/embedding.md)**。
+JavaScript 使用 `createLoomClientFromEnv()`、`submitCapability()`、`capabilityResult()`、
+`cancelCapability()`。若宿主只需要「一句话生成」而不消费能力面契约，运行时自由文本面
+`generate()` 仍然可用（`done` 返回任务快照；失败/取消抛 `LoomTaskError`；人工审批等待默认
+抛 `LoomApprovalRequired`，显式 `approval_handler` 才继续）。两种接入的完整流程、结果判读、
+人审/修订/取消/GC 与已知边界见 **[嵌入指南](docs/embedding.md)**。
 
 ### 编程句柄 `RunHandle`
 
@@ -1192,7 +1204,9 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4215 个测试本机全绿**（`4215 passed, 26 skipped, 6 deselected`，2026-12-14 按 +10 条
+**4221 个测试本机全绿**（`4221 passed, 26 skipped, 6 deselected`，2026-12-25 按 +6 条
+（能力面 Python SDK 三方法 5 条 + 非终态 409 端点 1 条）自 4215/26 推为；
+当前收集 4247（Linux CI 4246，预算内）；2026-12-14 按 +10 条
 （CapabilityConfig 装配：源根优先级 3 条 / 路由 3 条 / 审阅下限 2 条 / 可用格式 2 条）
 自 4205/26 推为；2026-12-14 按 +12 条
 （能力面生命周期：cancel 端点 3 条（取消/幂等/作用域）+ 405 一扇门 + 状态 GC 7 条
@@ -1790,7 +1804,7 @@ nexusloom/
 | [产品规格](docs/product-spec.md) | 定位、四轴验收线、pack 机制、分层目标（P0/P1）与未决项台账 |
 | [部署指南](docs/deployment.md) | 生产环境配置、API Key、监控、备份策略 |
 | [API 参考](docs/api.md) | Admin REST API 全端点说明与鉴权 |
-| [Python SDK](docs/sdk.md) | `LoomClient` 客户端：安装、认证与信任模型、16 个方法的完整表、错误模型与语义边界 |
+| [Python SDK](docs/sdk.md) | `LoomClient` 客户端：安装、认证与信任模型、20 个方法的完整表、错误模型与语义边界 |
 | [架构说明](docs/architecture.md) | 分层结构、线程模型、数据流 |
 | [Agent 开发指南](docs/agents.md) | 自定义 Agent 契约、沙箱规则、最小示例 |
 

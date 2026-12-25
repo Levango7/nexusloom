@@ -122,3 +122,23 @@ def test_capability_result_unknown_job_is_404(running):
     with pytest.raises(LoomError) as ei:
         client._request("GET", "/api/capability/document/t-unknown")
     assert ei.value.status == 404
+
+
+def test_capability_result_non_terminal_is_409_then_200(running):
+    """未终态不是服务器故障：409 带当前 status 让宿主继续等；转终态后同一 URL 返回结果。"""
+    base, orch = running
+    client = LoomClient(base, token=TOK_ADMIN)
+    submitted = client._request("POST", "/api/capability/document",
+                                body={"spec": spec(), "wait": False})
+    job_id = submitted["job_id"]
+    task = orch._running_tasks[job_id]
+    task.status = TaskStatus.RUNNING
+    with pytest.raises(LoomError) as ei:
+        client._request("GET", f"/api/capability/document/{job_id}")
+    assert ei.value.status == 409
+    assert ei.value.body["error"] == "job not terminal"
+    assert ei.value.body["status"] == "running"
+    assert ei.value.body["job_id"] == job_id
+    task.status = TaskStatus.DONE
+    result = client._request("GET", f"/api/capability/document/{job_id}")
+    assert result["status"] == "done"

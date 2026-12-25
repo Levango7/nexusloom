@@ -65,6 +65,8 @@ export class LoomClient {
     spec_hash: string;
     waited: boolean;
   }>;
+  capabilityResult(jobId: string): Promise<Record<string, unknown>>;
+  cancelCapability(jobId: string): Promise<Record<string, unknown>>;
   artifacts(taskId: string): Promise<Array<Record<string, unknown>>>;
   cancel(taskId: string): Promise<Record<string, unknown>>;
   pause(taskId: string): Promise<Record<string, unknown>>;

@@ -120,12 +120,17 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
   本模块做）；输入文档由 `spec_to_query` 确定性渲染（topic 首行，受众/约束/源分节）。
 - `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
 - HTTP 形态：`POST /api/capability/document`（body `{spec, wait}`）→
-  `{job_id, spec_hash, waited}`；JS SDK `submitCapability` 是它的零依赖客户端。
+  `{job_id, spec_hash, waited}`；Python SDK `submit_capability` 与 JS SDK
+  `submitCapability` 是它的零依赖客户端。
 - 结果取回（A 方案，2026-12-01 拍板）：提交时 spec 落盘到
   `state_root()/capability/<job_id>.json`；`GET /api/capability/document/{job_id}`
   读回 spec 并对任务 + 交付账本投影，返回 `DocumentResult` JSON。spec 文件缺失
-  或任务不可见均 404（越权与不存在同答案）。spec 文件不纳入 v1 自动 GC，
-  随状态目录管理。
+  或任务不可见均 404（越权与不存在同答案）。**未终态返回 409**
+  （`{"error": "job not terminal", "job_id", "status"}`）——投影只对终态或
+  `paused`+审批等待态生效，409 是「还没好，继续等」而非服务器故障，宿主按
+  `status` 决定轮询还是处理审批（Python SDK `capability_result` / JS SDK
+  `capabilityResult` 抛 `LoomError`，`status == 409` 可判）。spec 文件不纳入
+  v1 自动 GC，随状态目录管理。
 - 生成导向（2026-12-08）：提交渲染的输入文档尾部追加一行
   `# LOOM_SPEC_JSON: <json>` 机器可读注释，携带完整规格
   （`type`→`prompt_profile`、受众、约束、text/file 源内联内容或落盘路径）。
