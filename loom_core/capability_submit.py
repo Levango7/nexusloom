@@ -87,21 +87,32 @@ def _route_pipeline(spec: DocumentSpec, orch: Any,
                     config: CapabilityConfig | None = None) -> str:
     # kb 源优先：对宿主已建好的知识库发起查询，走检索接地流水线
     if any(source.kind == "kb" for source in spec.sources):
+        if spec.review == "human":
+            raise ValueError(
+                "kb 源暂不支持 review: human（capability-kb 没有审批变体流水线）")
         return "capability-kb"
     if config is not None:
         routed = config.type_pipelines.get(spec.type)
-        return routed or config.default_pipeline
-    routed = TYPE_PIPELINES.get(spec.type)
-    if routed:
-        return routed
-    default = ""
-    cfg = getattr(orch, "config", None)
-    if cfg is not None:
-        getter = getattr(cfg, "get", None)
-        if callable(getter):
-            raw_default = getter("default_pipeline", "")
-            default = raw_default if isinstance(raw_default, str) else ""
-    return str(default or "docgen")
+        base = routed or config.default_pipeline
+    else:
+        routed = TYPE_PIPELINES.get(spec.type)
+        if routed:
+            base = routed
+        else:
+            default = ""
+            cfg = getattr(orch, "config", None)
+            if cfg is not None:
+                getter = getattr(cfg, "get", None)
+                if callable(getter):
+                    raw_default = getter("default_pipeline", "")
+                    default = raw_default if isinstance(raw_default, str) else ""
+            base = str(default or "docgen")
+    # review: human = 生成后停在审批门。引擎按约定路由到 `<base>-review`
+    # 审批变体（默认 docgen → docgen-review）；宿主自定义流水线需提供同名
+    # `-review` 变体（尾部带 approval 闸门节点）。base 已是 review 变体则原样用。
+    if spec.review == "human" and not base.endswith("-review"):
+        return f"{base}-review"
+    return base
 
 
 def _prompt_profile_for(spec: DocumentSpec) -> str:
@@ -428,7 +439,14 @@ def submit_spec(
     report = materialize_sources(spec, roots)
     pipeline = _route_pipeline(spec, orch, cfg)
     parser = parse_plan or _scheduler_parse
-    plan = parser(pipeline)
+    try:
+        plan = parser(pipeline)
+    except FileNotFoundError as exc:
+        if spec.review == "human":
+            raise ValueError(
+                f"review: human 需要审批变体流水线 {pipeline!r}，但未找到；"
+                f"请提供 <pipeline>-review 流水线或改用 review: auto") from exc
+        raise
     declared = (declaration_of or _declaration)(plan)
     if declared:
         raise ValueError(

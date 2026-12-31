@@ -1422,6 +1422,7 @@ class PipelineOrchestrator:
                 self._log("error", "交付契约未满足：没有交付物，不能算 done",
                           task_id=task.id, error=task.error)
                 return
+            self._precommit_delivery(task, plan)
             task.status = TaskStatus.DONE
 
     def _sink_node_names(self, plan: ExecutionPlan) -> list[str]:
@@ -1743,6 +1744,7 @@ class PipelineOrchestrator:
                     self._log("error", "交付契约未满足：没有交付物，不能算 done",
                               task_id=task.id, error=task.error)
                 else:
+                    self._precommit_delivery(task, plan)
                     task.status = TaskStatus.DONE
 
         except Exception as e:
@@ -1756,8 +1758,26 @@ class PipelineOrchestrator:
 
     # ── 交付（结构化 JSON 落库 + 声明式 JSON 文件 / HTML 站点） ─────────────
 
+    def _precommit_delivery(self, task: PipelineTask,
+                            plan: ExecutionPlan) -> None:
+        """成功收尾时在 `status=DONE` 可见前先落交付账本行。
+
+        宿主看到 done 立刻调 download/delivery 时，若账本要等 finalize 的
+        `_deliver` 才写，会撞上「delivery not found」的 404 竞态。finalize 仍会
+        幂等覆盖同一 run_id（补 deliver.json/site 与最终 finished_at）；预落库
+        失败只记 warning，不把运行判红。
+        """
+        try:
+            task.finished_at = time.time()
+            rec = self._build_delivery_record(task, plan, status_value="done")
+            from .deliveries import DeliveryLedger
+            DeliveryLedger().record(rec)
+        except Exception as e:  # noqa: BLE001 —— 与 _deliver 同口径：绝不外抛
+            self._log("warning", "交付预落库失败", task_id=task.id, error=str(e))
+
     def _build_delivery_record(self, task: PipelineTask,
-                               plan: ExecutionPlan) -> dict[str, Any]:
+                               plan: ExecutionPlan, *,
+                               status_value: str | None = None) -> dict[str, Any]:
         """一轮运行的结构化记录：节点级状态/耗时 + 产物路径 + 指纹。
 
         这是交付账本（deliveries.db）与 deliver.json 文件共用的唯一形状。
@@ -1853,7 +1873,8 @@ class PipelineOrchestrator:
             "run_id": task.id,
             "pipeline": plan.pipeline_name,
             "plan_id": plan.plan_id,
-            "status": task.status.value if hasattr(task.status, "value") else str(task.status),
+            "status": status_value if status_value is not None else (
+                task.status.value if hasattr(task.status, "value") else str(task.status)),
             "input_file": task.input_file,
             "started_at": started,
             "finished_at": finished,
