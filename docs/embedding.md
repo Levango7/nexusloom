@@ -81,7 +81,7 @@ LOOM_RUNTIME_API_KEY=<本机管理凭据>
 | `type_pipelines` | `type → pipeline` 覆盖全局路由表 | 空（全局表） |
 | `allowed_source_roots` | `file` 源允许的根目录（fail-closed：未配置 ⇒ `file` 不可用） | 空；环境变量 `LOOM_CAPABILITY_SOURCE_ROOTS`（`os.pathsep` 分隔） |
 | `available_formats` | 允许的 `formats` 子集；不在集合内整体拒绝，不静默降级 | 空（只校验闭集） |
-| `review_floor` | `auto`/`human`；设为 `human` 会把所有 spec 抬升为人审 | `auto`；环境变量 `LOOM_CAPABILITY_REVIEW_FLOOR` |
+| `review_floor` | `auto`/`human`；设为 `human` 会把所有 spec 抬升为人审，并按 `review: human` 路由到 `<base>-review` 审批变体 | `auto`；环境变量 `LOOM_CAPABILITY_REVIEW_FLOOR` |
 
 优先级：显式参数 > `orch.config["capability"]` > 环境变量（源根、审阅下限）。
 `kb` 源固定路由到 `capability-kb` 流水线，不受 `type_pipelines` 影响。
@@ -133,6 +133,9 @@ job_id = submitted["job_id"]
 - `schema_version` 选 4 才有完整能力：`feedback`（v2/4）、`constraints.max_refinements`
   （v3/4）、`revision_of`（v4）。
 - `review` 缺省 `auto`；无人值守宿主不要传 `human`（会停在人审门无人放行）。
+  `review: human` 由引擎路由到基础流水线的 `<base>-review` 审批变体
+  （默认 `docgen` → `docgen-review`；自定义基础流水线需提供同名 `-review` 变体，
+  缺变体或 `kb` 源 + `human` 会在提交时 400）。
 - 宿主无法从能力面入口自选 pipeline；路由由 `type`（和 `kb` 源）决定。
 
 ## 4. 轮询结果：409 是「还没好」，不是故障
@@ -239,6 +242,11 @@ if result["status"] == "done" and result["artifacts"]:
 
 ## 7. 人工审批流程（`review: "human"`）
 
+路由约定：`review: human` 时引擎把基础流水线路由到 **`<base>-review` 审批变体**
+（默认 `docgen` → `docgen-review`，该变体尾部带 approval 闸门节点；`type_pipelines`
+映射到自定义基础流水线时需提供同名 `-review` 变体；变体缺失按「提交 400
+capability_rejected」失败，不静默跳过审批）。`kb` 源暂不支持 `human`（400）。
+
 仅适用于**能处理审批的宿主**（有人审界面/决定来源）。流程：
 
 1. 以 `wait: false` 提交（人审不能同步等）。
@@ -339,6 +347,7 @@ python scripts/capability_gc.py --days 30 --json     # 机器可读
 | npm 包 | JS SDK 是仓库内文件（`sdk/js/`），未发布 registry；自用复制即可 |
 | 推送回调 | 能力面无完成回调/webhook，宿主轮询 `capability_result`（409 = 继续等） |
 | `review: human` + `wait: true` | 会卡在审批门（`job_id` 尚未返回，宿主无法批准）——必须 `wait: false` |
+| `review: human` 的流水线 | 路由到 `<base>-review` 审批变体（默认 `docgen-review`）；缺变体提交 400；`kb` 源暂不支持 `human`（400） |
 | 多租户深度隔离 | 能力面只做 Principal 级任务可见性；跨租户配额/计费/网络隔离是宿主与运维的事 |
 | 类型化输入流水线 | 能力面 v1 只走自由文本输入入口；声明了类型化 `inputs` 的 pipeline 显式拒绝 |
 | 真实模型质量标定 | 仓库 CI 以离线/桩为主；接真实模型后的质量与成本需宿主在目标环境自行验收 |
@@ -355,7 +364,8 @@ python scripts/capability_gc.py --days 30 --json     # 机器可读
 - [ ] 轮询 `capability_result`：只把 409 当等待；404/400 终止
 - [ ] 按 `status` + `verdict` + `checks` + `uncertainties` 做宿主侧呈现/分派
 - [ ] 产物用 `download(job_id)` 取回并校验摘要（`path` 只做展示）
-- [ ] 若启用 `review: human`：实现 `approve`/`reject` 界面与流程，提交用 `wait: false`
+- [ ] 若启用 `review: human`：实现 `approve`/`reject` 界面与流程，提交用 `wait: false`；
+      自定义基础流水线时同时提供尾部带 approval 闸门的 `<base>-review` 变体
 - [ ] 修订回路用 `spec_hash` 作为 `revision_of`，宿主自己存修订树
 - [ ] 排程 `scripts/capability_gc.py`；状态目录按敏感数据做权限/备份/保留期
 - [ ] 宿主自己做待批超时、租户配额与审计归档；不要把密钥放进 `metadata` 或日志

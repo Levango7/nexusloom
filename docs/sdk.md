@@ -136,7 +136,8 @@ attachment 字节流（`bytes`）。
   返回 200；未终态返回 409（SDK 抛 `LoomError`，`status == 409`、`body["status"]` 带当前
   运行态），宿主轮询时继续等而不是当成故障。`review: human` 的作业用 `wait=False` 提交，
   看到 `status == "approval_required"` 后用 `approve(job_id)` / `reject(job_id, reason=...)`
-  推动；驳回后结果投影为 `failed` + `reason_code: cancelled`。
+  推动（引擎把 `review: human` 路由到 `<base>-review` 审批变体，默认 `docgen-review`）；
+  驳回后结果投影为 `failed` + `reason_code: cancelled`。
 - **能力面 `artifacts[].path` 只做展示**：文件本体用 `download(job_id)` 取（`job_id` 与交付
   账本的 `run_id` 同一个值）；别把 `path` 当成服务端文件系统契约。
 

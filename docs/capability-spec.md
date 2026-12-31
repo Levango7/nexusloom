@@ -17,7 +17,7 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 | `audience` | object | 否 | 缺省 = 通用读者；见 §1.1 |
 | `constraints` | object | 否 | 验收标准（不是生成保证）；见 §1.2 |
 | `sources` | list | 否 | 最多 20 条；缺省 = 联网检索；见 §1.3 |
-| `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门。**仅适用于能批准的宿主**；无人值守宿主用 `auto`（见 §4 决策 4） |
+| `review` | enum | 否 | `auto`（缺省）`human`；`human` = 生成后停在人审门（引擎路由到基础流水线的 `<base>-review` 审批变体，默认 `docgen` → `docgen-review`；该变体缺失或 `kb` 源 + `human` ⇒ 提交 400）。**仅适用于能批准的宿主**；无人值守宿主用 `auto`（见 §4 决策 4） |
 | `output_name` | str | 否 | `[A-Za-z0-9._-]{1,100}`，不得含路径分隔符、不得为 `.`/`..`、不得含 `..` |
 | `metadata` | dict[str,str] | 否 | 调用方透传，进追溯不参与路由；≤20 键，键 ≤64 且 `[A-Za-z0-9._-]`，值 ≤500 |
 | `feedback` | str[] | 否 | 仅 `schema_version: 2/4`。精修回路：调用方透传的改进指令（如上次 `verdict` 失败项），≤50 条，每条 strip 后 1–200 字符；渲染进生成指令，不参与路由 |
@@ -115,7 +115,11 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 
 - 入口：`submit_spec(orch, raw_spec, *, owner="", wait=False) -> str`（job_id）。
 - pipeline 由 `type` 路由（`TYPE_PIPELINES` 表，缺省 `config.default_pipeline`，
-  再缺省 `docgen`）；**调用方不直接选 pipeline**。
+  再缺省 `docgen`）；`review: human` 在此之上路由到基础流水线的
+  `<base>-review` 审批变体（默认 `docgen` → `docgen-review`，尾部带 approval
+  闸门节点；缺该变体或 base 已是 `-review` 变体时按约定读）；`kb` 源暂不支持
+  `review: human`（`capability-kb` 无审批变体，提交 400）。**调用方不直接选
+  pipeline**。
 - v1 只支持自由文本入口：pipeline 声明了类型化 inputs 时显式拒绝（适配层不在
   本模块做）；输入文档由 `spec_to_query` 确定性渲染（topic 首行，受众/约束/源分节）。
 - `wait=False` 临时输入文件留给引擎/系统清理；`wait=True` 返回后即删；提交异常必删。
@@ -170,11 +174,14 @@ nexusloom 的定位是**能力挂件**，不独立使用：它只回答一件事
 3. **约束不满足不算 status 失败**：`status: done` + `verdict`（软约束），
    仅预算/截止超限才 `status: failed`（硬失败）。
 4. **`review` 缺省 `auto`**：无人值守宿主是常态；运维可配置下限强制 `human`
-   （配置项 v1 预留 `LOOM_CAPABILITY_REVIEW_FLOOR`），强制后 spec 里的 `auto` 被抬升。
+   （配置项 `LOOM_CAPABILITY_REVIEW_FLOOR`），强制后 spec 里的 `auto` 被抬升并按
+   `review: human` 路由到 `<base>-review` 审批变体。
    **`review: human` 的边界**：它要求宿主具备批准能力（能处理
-   `approval_required` 并放行/驳回）。**无人值守宿主（AI-to-AI）不应选
-   `human`**——否则运行停在人审门、无人放行，成为死路；这类宿主用
-   `auto`（缺省）。需要人审的宿主才显式选 `human` 并自行处理批准。
+   `approval_required` 并放行/驳回），且宿主/引擎必须存在对应审批变体流水线
+   （默认 `docgen-review`；自定义基础流水线需提供同名 `-review` 变体）。
+   **无人值守宿主（AI-to-AI）不应选 `human`**——否则运行停在人审门、无人放行，
+   成为死路；这类宿主用 `auto`（缺省）。需要人审的宿主才显式选 `human` 并自行
+   处理批准。
 
 ## 5. 版本与弃用纪律
 
