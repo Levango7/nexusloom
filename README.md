@@ -1204,9 +1204,10 @@ HEALTHCHECK 直接探测容器内 `/health`（免鉴权）。
 python -m pytest tests/ -v
 ```
 
-**4233 个测试本机全绿**（`4233 passed, 26 skipped, 6 deselected`，2026-12-31 按 +12 条
-（宿主接入冒烟 2 条 + review:human 路由/闸门 10 条）自 4221/26 推为；
-当前收集 4259（Linux CI 4258，预算内）；2026-12-25 按 +6 条
+**4235 个测试本机全绿**（`4235 passed, 26 skipped, 6 deselected`，2027-01-02 按 +2 条
+（writer 能力面标题取规格 topic/title 而非 LOOM_SPEC_JSON 规格行）自 4233/26 推为；
+当前收集 4261（Linux CI 4260，预算内）；2026-12-31 按 +12 条
+（宿主接入冒烟 2 条 + review:human 路由/闸门 10 条）自 4221/26 推为；2026-12-25 按 +6 条
 （能力面 Python SDK 三方法 5 条 + 非终态 409 端点 1 条）自 4215/26 推为；
 2026-12-14 按 +10 条
 （CapabilityConfig 装配：源根优先级 3 条 / 路由 3 条 / 审阅下限 2 条 / 可用格式 2 条）
@@ -1807,6 +1808,7 @@ nexusloom/
 | [部署指南](docs/deployment.md) | 生产环境配置、API Key、监控、备份策略 |
 | [API 参考](docs/api.md) | Admin REST API 全端点说明与鉴权 |
 | [Python SDK](docs/sdk.md) | `LoomClient` 客户端：安装、认证与信任模型、20 个方法的完整表、错误模型与语义边界 |
+| [真实模型标定（2027-01-02）](docs/real-model-calibration-2027-01-02.md) | `deepseek-v4.1-flash-1214` 跑 12 份文档的能力面基线：verdict / 约束检查 / 接地告警 / 结构缺陷与建议 |
 | [架构说明](docs/architecture.md) | 分层结构、线程模型、数据流 |
 | [Agent 开发指南](docs/agents.md) | 自定义 Agent 契约、沙箱规则、最小示例 |
 

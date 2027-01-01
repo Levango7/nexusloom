@@ -509,6 +509,39 @@ class TestHandle:
         assert res["status"] == "ok"
         assert w._restructure_document.call_args[0][3] == "研发一组日报"
 
+    def test_capability_spec_marker_is_not_title(self, tmp_path):
+        """能力面输入文档没有 H1：标题取规格 topic/title，不得取 LOOM_SPEC_JSON 行。"""
+        from loom_core.capability_submit import spec_to_query
+
+        w = _make_writer(tmp_path)
+        w._llm_api_key = "k"
+        w._restructure_document = MagicMock(return_value="LLM-DOC")
+        inp = tmp_path / "cap.md"
+        inp.write_text(spec_to_query({
+            "schema_version": 4, "type": "report", "topic": "季度交付综述",
+            "sources": [{"kind": "text", "ref": "一季度成本 120 万", "id": "s1"}],
+        }), encoding="utf-8")
+        res = w.handle(_msg({"task_id": "t-spec-title", "input_file": str(inp)}))
+        assert res["status"] == "ok"
+        title_arg = w._restructure_document.call_args[0][3]
+        assert title_arg == "季度交付综述"
+        assert "LOOM_SPEC_JSON" not in title_arg
+
+    def test_capability_spec_title_prefers_explicit_title(self, tmp_path):
+        from loom_core.capability_submit import spec_to_query
+
+        w = _make_writer(tmp_path)
+        w._llm_api_key = "k"
+        w._restructure_document = MagicMock(return_value="LLM-DOC")
+        inp = tmp_path / "cap.md"
+        inp.write_text(spec_to_query({
+            "schema_version": 4, "type": "report", "topic": "季度交付综述",
+            "title": "Q4 交付复盘",
+        }), encoding="utf-8")
+        res = w.handle(_msg({"task_id": "t-spec-title2", "input_file": str(inp)}))
+        assert res["status"] == "ok"
+        assert w._restructure_document.call_args[0][3] == "Q4 交付复盘"
+
     def test_pending_results_consumed(self, tmp_path):
         w = _make_writer(tmp_path)
         results = [{"title": "PendT", "snippet": "PendS " * 20, "url": "https://p.com",
