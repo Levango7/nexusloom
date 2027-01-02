@@ -681,16 +681,25 @@ class WriterAgent(BaseAgent):
 
         # Admin API 把 title 写成输入文档 H1；即使 queries 已提取，也要补回标题。
         input_file = payload.get("input_file", "")
+        input_spec = self._read_input_spec(input_file)
         if title == "自动生成文档" and input_file and os.path.exists(input_file):
             try:
                 with open(input_file, encoding="utf-8") as f:
                     for line in f:
                         line = line.strip()
+                        if line.startswith(SPEC_JSON_MARKER):
+                            continue  # 机器可读规格行不是标题（否则整行规格会进标题与成品）
                         if line.startswith("# "):
                             title = line[2:].strip() or title
                             break
             except Exception as e:
                 self.log_warning(f"读取输入标题失败: {e}")
+
+        # 能力面输入文档没有 H1：标题取规格的 title / topic
+        if title == "自动生成文档" and input_spec:
+            spec_title = input_spec.get("title") or input_spec.get("topic")
+            if isinstance(spec_title, str) and spec_title.strip():
+                title = spec_title.strip()
 
         # 从 DocumentSpec 增强标题和查询：优先使用 spec.doc_type 和 spec.scope
         spec = payload.get("spec") or {}
@@ -708,7 +717,6 @@ class WriterAgent(BaseAgent):
         self._spec_directives = ""
         self._spec_articles = []
         self._spec_kb_ids = []
-        input_spec = self._read_input_spec(input_file)
         if input_spec:
             profile = input_spec.get("prompt_profile")
             if isinstance(profile, str) and profile.strip():
